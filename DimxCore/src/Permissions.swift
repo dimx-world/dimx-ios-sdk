@@ -1,6 +1,5 @@
 import AVFoundation
 import CoreLocation
-import CoreMotion
 import Foundation
 import Photos
 import UIKit
@@ -87,8 +86,8 @@ public final class PermissionsManager {
     private let mLocation: LocationManager
     private var mPending: [Request] = []
     private var mRunning = false
-    // Whether the host posts notifications - the parking finder's saved spot, the venue tracking -
-    // and so whether the page's Permissions section lists them (pageStatus).
+    // Whether the host posts notifications - the venue tracking's notice - and so whether the
+    // page's Permissions section lists them (pageStatus).
     private let mUsesNotifications: Bool
 
     init(_ locationManager: LocationManager, usesNotifications: Bool) {
@@ -119,14 +118,6 @@ public final class PermissionsManager {
     /// otherwise do nothing visible. Unknown names are ignored, so a newer
     /// page against an older build loses nothing.
     public func request(feature: String) {
-        if feature == "parking" {
-            // The parking detection's opt-in: Always location, Motion, notifications - asked in that
-            // order by the watcher, which registers its regions with whatever is granted.
-            ParkingWatcher.shared.requestPermissions {
-                Logger.info("Permissions: parking asked for; status \(ParkingWatcher.shared.statusJson())")
-            }
-            return
-        }
         if feature == "venue_tracking" || feature == "venue_tracking_background" {
             // The venue tracking's opt-in: the precise location while the app is in use, and - for
             // a visitor who asked for arrivals to be noticed by themselves - the location all the
@@ -225,15 +216,6 @@ public final class PermissionsManager {
             }
         }
 
-        if info["NSMotionUsageDescription"] != nil && CMMotionActivityManager.isActivityAvailable() {
-            switch CMMotionActivityManager.authorizationStatus() {
-            case .authorized: permissions["activity"] = Self.entry("granted", false)
-            case .notDetermined: permissions["activity"] = Self.entry("not_asked", true)
-            case .restricted: permissions["activity"] = Self.entry("restricted", false)
-            default: permissions["activity"] = Self.entry("denied", false)
-            }
-        }
-
         if let level = Self.photosLevel() {
             switch PHPhotoLibrary.authorizationStatus(for: level) {
             case .authorized, .limited: permissions["photos"] = Self.entry("granted", false)
@@ -309,17 +291,6 @@ public final class PermissionsManager {
         case "notifications":
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
                 DispatchQueue.main.async(execute: done)
-            }
-        case "activity":
-            guard CMMotionActivityManager.isActivityAvailable() else {
-                done()
-                return
-            }
-            // Motion has no request of its own: its first query is the question.
-            let manager = CMMotionActivityManager()
-            let now = Date()
-            manager.queryActivityStarting(from: now, to: now, to: .main) { _, _ in
-                withExtendedLifetime(manager) { done() }
             }
         case "photos":
             guard let level = Self.photosLevel() else {

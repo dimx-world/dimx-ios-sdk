@@ -2,13 +2,10 @@ import CoreLocation
 
 /// iOS monitors at most twenty regions for an app - circular and beacon regions together, across
 /// every CLLocationManager of the process, whoever registered them: a twenty-first is refused with
-/// a monitoring failure, and nothing says which feature lost. Two features of the SDK register
-/// regions - the parking detection (ParkingWatcher) and the venue tracking (VenueTracker) - and a
-/// host app may register its own, so each asks here how much room is left before it registers.
-///
-/// The split between the two: the parking detection keeps to six venues, a fence and a beacon
-/// region each, and the venue tracking to four, which is the twenty when both are full and no
-/// more than their share when the host takes some.
+/// a monitoring failure, and nothing says which feature lost. The venue tracking (VenueTracker)
+/// registers the SDK's, and a host app may register its own, so the tracking asks here how much
+/// room is left before it registers - and takes no more than four venues' worth however much is
+/// left, a fence and a beacon region each (VenueTracker.maxWatchedVenues).
 enum RegionBudget {
     static let limit = 20
 

@@ -253,6 +253,9 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     private func start(_ why: String) {
         guard !started, VenueTrackingStore.hostEnabled(store.desired()) else { return }
         started = true
+        // The notice's tap opens the venue (setNotice); from `launch` this is in place before the
+        // app finishes launching, as a launch for the tap needs it.
+        NotificationTaps.install()
         let manager = CLLocationManager()
         manager.delegate = self
         self.manager = manager
@@ -1988,8 +1991,8 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     /// and set again at every heartbeat while the session is not held in front, so it is shown
     /// only when iOS stopped the app under the session and nothing ran to move it on. The venue's
     /// name over the line Android's notification carries, silent as Android's is; its tap opens
-    /// the venue through the host's notification delegate (ParkingWatcher opens a notification's
-    /// app url), and the app opened, the session is held in front and the notice taken away
+    /// the venue (NotificationTaps, the app's notification delegate, opens a notification's app
+    /// url), and the app opened, the session is held in front and the notice taken away
     /// (holdInFront). Once a session: one that fell due while nothing ran was shown, and is not
     /// set again.
     private func setNotice(_ session: Session) {
@@ -2002,7 +2005,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         content.title = session.config.name
         content.body = VenueTracker.noticeText()
         content.threadIdentifier = "dimx-venue"
-        content.userInfo = [ParkingWatcher.appUrlKey: session.config.appUrl]
+        content.userInfo = [NotificationTaps.appUrlKey: session.config.appUrl]
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: VenueTracker.noticeAfterS, repeats: false)
         // The same identifier: the notice set before is replaced, never added to.
         let request = UNNotificationRequest(identifier: VenueTracker.noticeIdentifier, content: content, trigger: trigger)

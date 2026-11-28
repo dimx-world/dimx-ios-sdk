@@ -21,8 +21,8 @@ import UIKit
 /// that moment. An iPhone back in front after three and a half minutes of
 /// walking took in ten beacons of both wings of a mall in one millisecond, and
 /// its next fixes stood 49 to 92 m from where it was (2026-11-20). The visit
-/// tracker and the parking watcher range through location managers of their
-/// own and are not this one's to stop.
+/// tracker ranges through a location manager of its own and is not this one's
+/// to stop.
 ///
 /// Every call, including the delegate callbacks, lands on the main queue;
 /// nothing here is synchronised.
