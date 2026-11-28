@@ -1421,7 +1421,6 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
         print("WebView will disappear")
         notifyWebViewHide()
         VenueTracker.shared.pageListener = nil
-        UIApplication.shared.isIdleTimerDisabled = false
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -1429,7 +1428,6 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
         notifyWebViewShow()
         // The venue tracking's standing, as it changes while this screen is up: a session that began, was confirmed, ended.
         VenueTracker.shared.pageListener = { [weak self] json in self?.notifyVenueTracking(json) }
-        UIApplication.shared.isIdleTimerDisabled = true
     }
 /*
     override func viewDidLayoutSubviews() {
