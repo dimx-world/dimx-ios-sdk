@@ -30,6 +30,13 @@ public class AppConfig
 
     public init() {}
 
+    /// Makes the engine this app's dimensions alone - an app of one dimension calls it once,
+    /// with that dimension's id. The engine then lists, enters, preloads and looks for nearby
+    /// no other: Live View shows only these, whatever else is around, a code or link of
+    /// another dimension enters nothing, and the account's other dimensions are not loaded.
+    /// Each named dimension keeps the account's own record of it (its env, the user's role,
+    /// the language chosen for it) and is on in Live View even where the account has switched
+    /// it off. Not called, the engine is every dimension's, as in the DimensionX app.
     public func addDimension(_ id: String) {
         mDimensions.append(id)
     }
