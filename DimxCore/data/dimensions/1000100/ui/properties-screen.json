@@ -220,10 +220,10 @@
                                             ]
                                         },
                                         {
-                                            "_comment": "The tile picked in the scene: the index's counts, its pack, the health verdict and the heat (EditorMapView::tileStatus); the scans list below is filtered by it. Opened by the tab when a tile is picked.",
+                                            "_comment": "The tiles picked in the scene (Ctrl+click adds or takes out): one tile's counts, its pack, the health verdict and the heat, several tiles' counts together (EditorMapView::tileStatus); the scans list below is filtered by them, and their surfaces are drawn wherever the camera is. Pin surface keeps that once they are deselected. Opened by the tab when a tile is picked.",
                                             "name": "tile-frame",
                                             "type": "CollapseFrame",
-                                            "text": "Selected tile",
+                                            "text": "Selected tiles",
                                             "open": false,
                                             "style": {
                                                 "flexShrink": 0,
@@ -241,10 +241,13 @@
                                                     "style": { "width": "100%", "minHeight": 72 }
                                                 },
                                                 {
-                                                    "name": "tile-deselect-btn",
-                                                    "type": "Button",
-                                                    "text": "Deselect",
-                                                    "style": { "width": "100%", "height": 30 }
+                                                    "name": "tile-actions-row",
+                                                    "style": { "width": "100%", "flexDirection": "row", "gap": 6 },
+                                                    "children": [
+                                                        { "name": "tile-pin-btn", "type": "Button", "text": "Pin surface", "style": { "flexGrow": 1, "flexBasis": 0, "height": 30 } },
+                                                        { "name": "tile-unpin-btn", "type": "Button", "text": "Unpin", "style": { "flexGrow": 1, "flexBasis": 0, "height": 30 } },
+                                                        { "name": "tile-deselect-btn", "type": "Button", "text": "Deselect", "style": { "flexGrow": 1, "flexBasis": 0, "height": 30 } }
+                                                    ]
                                                 }
                                             ]
                                         },
@@ -275,10 +278,29 @@
                                             ]
                                         },
                                         {
+                                            "_comment": "The landmarks, the scans' paths (with the current keyframe's frustum) and the tile grid's labels drawn or not, whatever the surface: off all three, the surface and the grid's cells alone.",
+                                            "name": "overlay-row",
+                                            "style": { "width": "100%", "flexDirection": "row", "gap": 6 },
+                                            "children": [
+                                                { "name": "landmarks-btn", "type": "Button", "toggle": true, "text": "Landmarks: on", "style": { "flexGrow": 1, "flexBasis": 0, "height": 30 } },
+                                                { "name": "paths-btn", "type": "Button", "toggle": true, "text": "Paths: on", "style": { "flexGrow": 1, "flexBasis": 0, "height": 30 } },
+                                                { "name": "tile-labels-btn", "type": "Button", "toggle": true, "text": "Tile labels: on", "style": { "flexGrow": 1, "flexBasis": 0, "height": 30 } }
+                                            ]
+                                        },
+                                        {
                                             "name": "surface-txt",
                                             "type": "Text",
                                             "text": "",
                                             "style": { "width": "100%", "minHeight": 22 }
+                                        },
+                                        {
+                                            "_comment": "The tiles pinned in the Selected tiles section - their surfaces drawn wherever the camera is - and Unpin all.",
+                                            "name": "pinned-row",
+                                            "style": { "width": "100%", "flexDirection": "row", "gap": 6 },
+                                            "children": [
+                                                { "name": "pinned-txt", "type": "Text", "text": "", "style": { "flexGrow": 1, "flexBasis": 0, "minHeight": 22 } },
+                                                { "name": "pinned-clear-btn", "type": "Button", "text": "Unpin all", "style": { "width": 90, "height": 30 } }
+                                            ]
                                         },
                                         {
                                             "_comment": "Three lines at most: a fixed height, so the rows below do not move as the text wraps.",
