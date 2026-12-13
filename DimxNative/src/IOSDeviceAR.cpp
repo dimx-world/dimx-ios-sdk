@@ -33,6 +33,11 @@ void DeviceAR_setCameraFrameReady(void)
     g_deviceAR().setCameraFrameReady();
 }
 
+void DeviceAR_worldBroke(void)
+{
+    g_deviceAR().worldBroke();
+}
+
 void IOSDeviceAR::initialize(const Variant& config)
 {
     DeviceAR::initialize(config); 

@@ -67,6 +67,10 @@ bool DeviceAR_captureDepthWanted();
 // screen starts the session, its first frame as ARKit delivers it.
 void DeviceAR_setCameraFeedWanted(bool wanted);
 void DeviceAR_setCameraFrameReady(void);
+// The world the session's poses are in is another one from here (DeviceAR::worldBroke):
+// the session run again with its tracking reset, or interrupted - what the engine placed
+// in the world before is let go. From any thread.
+void DeviceAR_worldBroke(void);
 #ifdef __cplusplus
 } // extern "C"
 #endif // __cplusplus

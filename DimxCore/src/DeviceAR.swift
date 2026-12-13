@@ -102,6 +102,10 @@ class DeviceAR: NSObject, ARSessionDelegate
     // refused the depth semantics in this configuration.
     private var mSessionRunning = false
     private var mDepthRefused = false
+    // The capture time of the newest frame the session had when the world its poses are in
+    // last broke (worldBroke), on ARKit's own clock; under mSessionLock. A frame no later
+    // than that is the world before's, and is handed to the engine as not tracked (cameraFrame).
+    private var mWorldBrokeAt: TimeInterval = -1
 
     static func initCallbacks() {
         g_swiftDeviceAR().pointee.initialize = {
@@ -223,12 +227,42 @@ class DeviceAR: NSObject, ARSessionDelegate
             }
         }
         outPtr.pointee.timestamp = frame.timestamp
-        if case .normal = frame.camera.trackingState {
+        // Tracked: ARKit says so, of a frame of the world the session is in now. The frame an
+        // interrupted session holds is the last it captured, its state still normal - localized
+        // on, it put the map back where the device no longer is.
+        if case .normal = frame.camera.trackingState, frame.timestamp > worldBrokeAt() {
             outPtr.pointee.tracking = true
         } else {
             outPtr.pointee.tracking = false
         }
         return true
+    }
+
+    private func worldBrokeAt() -> TimeInterval {
+        mSessionLock.lock()
+        defer { mSessionLock.unlock() }
+        return mWorldBrokeAt
+    }
+
+    // Main thread. The world the session's poses are in is another one from here: the session
+    // is paused, and its next run resets the tracking - a new origin, where the device stands
+    // (pauseSession) - or it is interrupted, after which ARKit goes on from the last pose it
+    // knew wherever the device was carried meanwhile ("if the device has moved, anchors will
+    // be misaligned", ARSessionObserver). The engine is told, and lets go of what it placed
+    // in the world before (DeviceAR::worldBroke): kept, the map tracker's transform put the
+    // place the device had left round the device until enough new fixes agreed - a location
+    // 45 m away shown for 8 s, 2026-12-11. And no frame captured up to now is the world's
+    // the session is in from here (mWorldBrokeAt): the newest the session has, and the
+    // newest delivered.
+    private func worldBroke() {
+        var newest = session.currentFrame?.timestamp ?? -1
+        mSessionLock.lock()
+        if let held = mCurrentFrame {
+            newest = max(newest, held.timestamp)
+        }
+        mWorldBrokeAt = max(mWorldBrokeAt, newest)
+        mSessionLock.unlock()
+        DeviceAR_worldBroke()
     }
 
     // Engine thread only (cameraFrame, preFrameUpdate).
@@ -289,6 +323,12 @@ class DeviceAR: NSObject, ARSessionDelegate
         session.pause()
         mSessionRunning = false
         DeviceAR_setCameraFeedWanted(false)
+        // A paused session's world is over, on this platform as on Android (ARCore::pauseSession):
+        // the next run resets the tracking (restartSession), so no frame captured up to here
+        // is its world's - one still on its way to the delegate included - and the engine
+        // lets go of what it placed in this one. Said before the frame in hand is let go
+        // below, whose time it reads.
+        worldBroke()
         // The frame the engine holds is the engine thread's to unlock (mLockedFrame).
 
         mSessionLock.lock()
@@ -335,12 +375,19 @@ class DeviceAR: NSObject, ARSessionDelegate
         }
     }
 
+    // An interruption breaks the world at both ends. As it begins nothing tracks the device
+    // any more, and the engine goes by the position reading from then - the locations the
+    // device is carried to load while the camera is away. As it ends ARKit goes on from the
+    // pose it had, so nothing kept across it - nor found on the frame held meanwhile, should
+    // one have been handed as tracked - says where the device is.
     func sessionWasInterrupted(_ session: ARSession) {
         Logger.warn("DeviceAR: the AR session was interrupted")
+        worldBroke()
     }
 
     func sessionInterruptionEnded(_ session: ARSession) {
         Logger.info("DeviceAR: the AR session interruption ended")
+        worldBroke()
     }
 
     func preFrameUpdate(frameContextPtr: UnsafeRawPointer) {
