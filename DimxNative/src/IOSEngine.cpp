@@ -10,6 +10,7 @@
 #include "IOSVideoEncoder.h"
 #include <multimedia/MediaCapture.h>
 #include <res/HttpClient.h>
+#include <res/ResourceInterface.h>
 #include <telemetry/TelemetryManager.h>
 
 #include <FileSystem.h>
@@ -191,6 +192,12 @@ void engineEnterForeground()
 {
     if (!g_engine_instance) { return; }
     g_engine_instance->enterForeground();
+}
+
+void engineNetworkChanged()
+{
+    if (!g_engine_instance) { return; }
+    g_engine_instance->resourceInterface().checkLink(LinkCheckReason::NetworkChanged);
 }
 
 void setKeyboardTop(float top)
@@ -627,6 +634,11 @@ void IOSEngine::enterBackground()
 void IOSEngine::enterForeground()
 {
     LOGI("IOSEngine::enterForeground");
+    // Before the loop wakes and asks for anything: the app has been away, and the network has
+    // usually changed under its socket meanwhile, which a socket does not say. Asked first,
+    // the link is probed ahead of the first request made on the way back
+    // (ResourceInterface::checkLink).
+    resourceInterface().checkLink(LinkCheckReason::AppReturned);
     mAppInForeground = true;
     wakeLoop();
 }

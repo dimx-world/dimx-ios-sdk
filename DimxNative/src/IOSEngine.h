@@ -104,6 +104,10 @@ void engineLiveViewCoverBackground(float* rgba);
 // and the GPU has drained - see IOSEngine::enterBackground.
 void engineEnterBackground();
 void engineEnterForeground();
+// The device's network is not the one it was - another Wi-Fi, Wi-Fi to mobile data, back
+// online: the engine asks its socket whether its link still moves (ResourceInterface::checkLink).
+// engineEnterForeground asks the same by itself. Safe from the main thread.
+void engineNetworkChanged();
 
 void setKeyboardTop(float top);
 void processApplink(const char* rawLink);

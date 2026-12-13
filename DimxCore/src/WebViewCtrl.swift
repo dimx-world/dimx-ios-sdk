@@ -101,6 +101,8 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
     // The device has a network (NWPathMonitor); taken as so until the monitor says otherwise.
     private let pathMonitor = NWPathMonitor()
     private var deviceOnline = true
+    // The monitor has spoken: its first word is the network as it is, not a change of it.
+    private var pathKnown = false
     private var offlinePanel: UIView?
     private var offlineTitle: UILabel?
     private var offlineMessage: UILabel?
@@ -908,8 +910,9 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
         }
     }
 
-    /// The device's network came or went: the page hears it (DimxInterface.onNetworkChange),
-    /// since a web view's own navigator.onLine is not always kept current; and the value is on
+    /// The device's network came, went or changed: the page hears it (DimxInterface.onNetworkChange),
+    /// since a web view's own navigator.onLine is not always kept current - the same value again
+    /// when the network changed and the device stayed online (networkMoved); and the value is on
     /// the window for a page whose bridge is not up yet, which reads it as it starts.
     private func tellPageNetwork(_ online: Bool) {
         let script = "window.DIMX_NETWORK_ONLINE = \(online); if (window.DimxInterface && window.DimxInterface.onNetworkChange) { window.DimxInterface.onNetworkChange(\(online)); }"
@@ -1272,10 +1275,22 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
     }
 
     private func pathChanged(_ online: Bool) {
-        guard online != deviceOnline else { return }
+        let first = !pathKnown
+        pathKnown = true
+        guard online != deviceOnline else {
+            if online && !first {
+                networkMoved()
+            }
+            return
+        }
         deviceOnline = online
         Logger.info("WebViewCtrl: the device is \(online ? "online" : "offline")")
         tellPageNetwork(online)
+        if online {
+            // Back on a network, which is seldom the one it left: the engine asks its socket,
+            // as the page - told just above - asks its own.
+            engineNetworkChanged()
+        }
         guard offlinePanel != nil else { return }
         if online {
             retryDelay = WebViewCtrl.retryFirstSeconds
@@ -1284,6 +1299,18 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
             // Says so, and stops trying by itself until the network is back.
             showOfflinePanel()
         }
+    }
+
+    /// The device is still online and its network is not the one it was - another Wi-Fi, Wi-Fi
+    /// to mobile data, an address given anew. A socket opened on the path before may not have
+    /// survived, and does not say so: it looks open until what is written to it has gone
+    /// unanswered for a minute. So the page hears the network's word again, the same value, and
+    /// the engine is told, and each asks its own socket whether its link still moves
+    /// (web-site's RemoteInterface; the engine's ResourceInterface::checkLink).
+    private func networkMoved() {
+        Logger.info("WebViewCtrl: the device's network changed")
+        tellPageNetwork(true)
+        engineNetworkChanged()
     }
 
     /// The offline screen's words, in the web app's languages; English otherwise.
