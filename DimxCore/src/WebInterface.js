@@ -152,6 +152,14 @@ class IOSNativeInterface
         window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "REQUEST_PERMISSION", id: String(id)});
     }
 
+    // What phone this is to the platform's push notifications (PushNotifications.swift): whether the
+    // app takes them, whether the phone lets them be shown or would still ask, and the token Apple
+    // gave it - through window.DimxInterface.onPushDevice, at once and again when Apple answers or
+    // the standing changes. The same call as Android's.
+    requestPushDevice() {
+        window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "REQUEST_PUSH_DEVICE"});
+    }
+
     // The app's page in the Settings app - its notification settings for "notifications" - where a
     // permission iOS no longer asks for is turned on.
     openSettings(target) {

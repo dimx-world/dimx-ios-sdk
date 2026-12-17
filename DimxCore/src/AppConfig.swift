@@ -24,6 +24,9 @@ public class AppConfig
     private var mTelemetryEnabled: Bool = false
     private var mTelemetryApp: String = "ios-sdk"
     private var mVenueTrackingEnabled: Bool = false
+    // Push notifications (PushNotifications): off unless the host app turns them on - they take
+    // the push capability, and the phone's question to its user.
+    private var mPushNotificationsEnabled: Bool = false
     // Back from a dimension's front to the app's home, the list of all dimensions: there
     // unless the host app is one dimension alone and turns it off.
     private var mBackToDimensionListEnabled: Bool = true
@@ -39,6 +42,11 @@ public class AppConfig
     /// it off. Not called, the engine is every dimension's, as in the DimensionX app.
     public func addDimension(_ id: String) {
         mDimensions.append(id)
+    }
+
+    /// The dimensions the app is made for, as the host named them; empty for an app of every dimension.
+    func dimensions() -> [String] {
+        return mDimensions
     }
 
     public func setShowAppScreenAction(_ callback: ((String) -> Void)?) {
@@ -129,6 +137,23 @@ public class AppConfig
 
     func venueTrackingEnabled() -> Bool {
         return mVenueTrackingEnabled
+    }
+
+    /// Turns push notifications on: what the platform has to tell the user - a receipt was checked, a
+    /// prize is waiting, a venue has news they agreed to hear - shown by the phone while the app is
+    /// closed. Nothing is asked at the start: the page puts its question when the user has just done
+    /// something they will be told of, and the phone's own follows a yes. Signed out, the phone gets none.
+    ///
+    /// The host adds the Push Notifications capability to its target, forwards the two answers iOS
+    /// gives its app delegate to `PushNotifications.didRegister` and `didFailToRegister`, and opens
+    /// the url of a tap that started the app (`NotificationTaps.appUrl(of:)`). Apple takes a message
+    /// only from a key of the app's own team, so the platform has to hold one for it.
+    public func setPushNotificationsEnabled(_ value: Bool) {
+        mPushNotificationsEnabled = value
+    }
+
+    func pushNotificationsEnabled() -> Bool {
+        return mPushNotificationsEnabled
     }
 
     /// Whether the dimension page's back arrow, at the dimension's front, leaves for the app's

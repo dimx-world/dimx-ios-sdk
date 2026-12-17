@@ -1,12 +1,15 @@
 import Foundation
 import UserNotifications
 
-/// The taps on the SDK's notifications - the venue tracking's notice (VenueTracker) - each of which
-/// carries the app url it opens under `appUrlKey`. The delegate of the app's notification center
-/// unless the host has set its own: a tap opens its url on the context's web screen, and before
-/// there is a context keeps it for the host's scene to open as it becomes active
-/// (`takePendingOpenUrl`). A cold start from a tap hands the response to the scene too, which reads
-/// the url with `appUrl(of:)`.
+/// The taps on the SDK's notifications - the venue tracking's notice (VenueTracker) and the platform's
+/// push notifications (PushNotifications) - each of which carries the app url it opens under
+/// `appUrlKey`. The delegate of the app's notification center unless the host has set its own: a tap
+/// opens its url on the context's web screen, and before there is a context keeps it for the host's
+/// scene to open as it becomes active (`takePendingOpenUrl`). A cold start from a tap hands the
+/// response to the scene too, which reads the url with `appUrl(of:)`.
+///
+/// It says nothing of a notification that arrives while the app is in front, which is how iOS is told
+/// to show none: a push message is on the page there already.
 public final class NotificationTaps: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationTaps()
     /// The key of a notification's app url in its userInfo.

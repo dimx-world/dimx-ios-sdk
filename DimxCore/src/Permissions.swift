@@ -86,8 +86,8 @@ public final class PermissionsManager {
     private let mLocation: LocationManager
     private var mPending: [Request] = []
     private var mRunning = false
-    // Whether the host posts notifications - the venue tracking's notice - and so whether the
-    // page's Permissions section lists them (pageStatus).
+    // Whether the host shows notifications - the venue tracking's notice, push notifications - and so
+    // whether the page's Permissions section lists them (pageStatus).
     private let mUsesNotifications: Bool
 
     init(_ locationManager: LocationManager, usesNotifications: Bool) {

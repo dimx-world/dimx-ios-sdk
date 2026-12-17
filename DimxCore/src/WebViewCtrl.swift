@@ -120,6 +120,8 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
     // Whether the page shows its Permissions section - it asked for the standing - and so hears it
     // again whenever the app becomes active or a location authorization changes.
     private var permissionsWatched = false
+    // The same for what phone this is to the push notifications: the page asked once.
+    private var pushDeviceWatched = false
 
     // The web app's footer (--dx-light-grey-color), for the strip behind the home indicator.
     private static let footerColor = UIColor(red: 0xF7 / 255.0, green: 0xF7 / 255.0, blue: 0xF8 / 255.0, alpha: 1)
@@ -387,6 +389,10 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
                 self?.tellPermissionsStatus()
             }
             return
+        } else if (cmd == "REQUEST_PUSH_DEVICE") {
+            pushDeviceWatched = true
+            tellPushDevice()
+            return
         } else if (cmd == "OPEN_SETTINGS") {
             PermissionsManager.openSettings(params["target"] as? String ?? "")
             return
@@ -536,9 +542,22 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
         }
     }
 
+    /// What phone this is to the push notifications (PushNotifications): on the page's request, as Apple names
+    /// the phone, and - once the page has asked - whenever the app becomes active again, as it does after
+    /// the system's question is answered or the Settings app left.
+    func tellPushDevice() {
+        PushNotifications.shared.tellPage { [weak self] json in
+            self?.tellPage("onPushDevice", json)
+        }
+    }
+
     @objc func appDidBecomeActive() {
-        if permissionsWatched && view.window != nil {
+        guard view.window != nil else { return }
+        if permissionsWatched {
             tellPermissionsStatus()
+        }
+        if pushDeviceWatched {
+            tellPushDevice()
         }
     }
 

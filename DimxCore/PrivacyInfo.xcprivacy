@@ -7,8 +7,11 @@
          on (AppConfig.setTelemetryEnabled): crash and performance data and
          the engine's own diagnostics, tied to an install id the SDK mints
          (never to the device's identifiers), used for the app's own
-         functionality and not for tracking. UserDefaults holds that id and
-         the settings (required-reason API CA92.1). -->
+         functionality and not for tracking. And when the host turns push
+         notifications on (AppConfig.setPushNotificationsEnabled) and the user
+         allows them: the token Apple gives the app on this device, kept with the
+         signed-in account, to send that account's notifications to. UserDefaults
+         holds the install id and the settings (required-reason API CA92.1). -->
     <key>NSPrivacyTracking</key>
     <false/>
     <key>NSPrivacyTrackingDomains</key>
@@ -44,6 +47,18 @@
             <string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
             <key>NSPrivacyCollectedDataTypeLinked</key>
             <false/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeDeviceID</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
             <key>NSPrivacyCollectedDataTypeTracking</key>
             <false/>
             <key>NSPrivacyCollectedDataTypePurposes</key>

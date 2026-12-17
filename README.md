@@ -141,3 +141,64 @@ Context.initialize(window, appConfig)
 What is sent is tied to an install id the SDK mints (never a device
 identifier) and the signed-in DimensionX account; the package's
 `PrivacyInfo.xcprivacy` declares it. Nothing is sent while it is off.
+
+## Push notifications
+
+What DimensionX has to tell a user - a receipt was checked, a prize is
+waiting, a venue has news they agreed to hear - can reach the phone while the
+app is closed. It is off unless the app turns it on:
+
+```swift
+let appConfig = AppConfig()
+appConfig.setPushNotificationsEnabled(true)
+Context.initialize(window, appConfig)
+```
+
+It takes four things more:
+
+1. **A push key of your Apple team on our side.** Apple takes messages for an
+   app only from a key of the team that publishes it. If that is not the
+   DimensionX team, talk to us first.
+2. **The Push Notifications capability** on the app's target (*Signing &
+   Capabilities*).
+3. **Apple's two answers passed on from the app delegate**, which is the only
+   place iOS gives them:
+
+   ```swift
+   func application(_ application: UIApplication,
+                    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+       PushNotifications.didRegister(deviceToken: deviceToken)
+   }
+
+   func application(_ application: UIApplication,
+                    didFailToRegisterForRemoteNotificationsWithError error: Error) {
+       PushNotifications.didFailToRegister(error)
+   }
+   ```
+
+4. **The tap that started the app opened by its scene**, once the SDK is
+   initialised:
+
+   ```swift
+   if let response = connectionOptions.notificationResponse,
+      let url = NotificationTaps.appUrl(of: response) {
+       Context.inst().showWebScreen(url)
+   }
+   ```
+
+The user is asked nothing at the start. Once they have done something they
+would want to hear about, such as joining a program or scanning a receipt, the
+DimensionX page asks whether to tell them, and the system's own question
+follows a yes. A user who is signed out gets no messages, and nothing is shown
+while the app is in front. A tap while the app runs opens the message's page by
+itself.
+
+That last part is the SDK's notification center delegate, which it sets when
+the app has none. An app with a `UNUserNotificationCenterDelegate` of its own
+keeps it, and opens our messages from it: a response that has a
+`NotificationTaps.appUrl(of:)` is one of ours.
+
+With push notifications on, the app collects a device identifier - the token
+Apple gives it, kept with the signed-in account to send its messages to. The
+package's `PrivacyInfo.xcprivacy` declares it; declare it in the app's privacy
+details in App Store Connect too.
