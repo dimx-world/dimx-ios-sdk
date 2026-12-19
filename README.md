@@ -201,4 +201,6 @@ keeps it, and opens our messages from it: a response that has a
 With push notifications on, the app collects a device identifier - the token
 Apple gives it, kept with the signed-in account to send its messages to. The
 package's `PrivacyInfo.xcprivacy` declares it; declare it in the app's privacy
-details in App Store Connect too.
+details in App Store Connect too, as a *Device ID* linked to the user, for *App
+Functionality* and for *Developer's Advertising or Marketing*: a venue's news is
+sent to it as well as a user's own receipts and prizes.

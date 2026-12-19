@@ -10,8 +10,10 @@
          functionality and not for tracking. And when the host turns push
          notifications on (AppConfig.setPushNotificationsEnabled) and the user
          allows them: the token Apple gives the app on this device, kept with the
-         signed-in account, to send that account's notifications to. UserDefaults
-         holds the install id and the settings (required-reason API CA92.1). -->
+         signed-in account, to send that account's notifications to - its own
+         receipts and prizes, and the news of the venues it agreed to hear from,
+         which Apple counts as the developer's marketing. UserDefaults holds the
+         install id and the settings (required-reason API CA92.1). -->
     <key>NSPrivacyTracking</key>
     <false/>
     <key>NSPrivacyTrackingDomains</key>
@@ -64,6 +66,7 @@
             <key>NSPrivacyCollectedDataTypePurposes</key>
             <array>
                 <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+                <string>NSPrivacyCollectedDataTypePurposeDeveloperAdvertising</string>
             </array>
         </dict>
         <dict>
