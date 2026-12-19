@@ -86,7 +86,7 @@ public final class PermissionsManager {
     private let mLocation: LocationManager
     private var mPending: [Request] = []
     private var mRunning = false
-    // Whether the host shows notifications - the venue tracking's notice, push notifications - and so
+    // Whether the host shows notifications - push notifications, a recorded visit's notice - and so
     // whether the page's Permissions section lists them (pageStatus).
     private let mUsesNotifications: Bool
 
@@ -120,7 +120,7 @@ public final class PermissionsManager {
     public func request(feature: String) {
         if feature == "venue_tracking" || feature == "venue_tracking_background" {
             // The venue tracking's opt-in: the precise location while the app is in use, and - for
-            // a visitor who asked for arrivals to be noticed by themselves - the location all the
+            // a visitor who asked for visits to be noticed by themselves - the location all the
             // time, as iOS's one-time upgrade. The tracker tells the page what the phone now allows.
             VenueTracker.shared.requestPermissions(background: feature == "venue_tracking_background") {
                 Logger.info("Permissions: \(feature) asked for")

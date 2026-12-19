@@ -3,12 +3,23 @@ import Foundation
 import UIKit
 import UserNotifications
 
-/// Venue tracking: while a visitor who asked for it is at a venue, the phone records what it
-/// observes of the visit - fixes, the venue's beacons, and the stretches it observed nothing in -
-/// as a session the page later takes (VenueSessionFile). The iOS twin of android-app's
-/// VenueTracker and VenueTrackingService, behind the same bridge and writing the same records;
-/// VenueVisit.Judge, shared with Android by its scenarios, says when a visit began and when it
-/// is over. What iOS gives a background app shapes the rest:
+/// Venue tracking: the visits of a visitor who asked for it, to the venues they asked it for. The
+/// iOS twin of android-app's VenueTracker, behind the same bridge and writing the same records.
+///
+/// A visit is told by the venue's fence. iOS watches a circular region round the venue and says when
+/// the phone crosses it - for a visitor who allowed the location all the time, whatever the app is
+/// doing: it wakes the app for some seconds, or launches it - and the app, in front, looks for itself
+/// whether the phone is inside (VenueLook), which is all there is without that permission. Each of
+/// these is a sign, and the signs make the stay (VenueStay has the rules, VenueStays keeps it): when
+/// the visitor came and when they left, sent to the backend as it happens, with no position in it.
+/// Nothing runs between the signs, and nothing is shown.
+///
+/// A visit can be recorded as well - what the phone observes of it, fixes, the venue's beacons, and
+/// the stretches it observed nothing in, as a session (VenueSessionFile). That is the host's switch,
+/// off since 2026-12-19 and kept for experiments (AppConfig.setVisitRecordingEnabled); on, it takes
+/// the regions and the app's opening for itself, and the stays are not kept beside it. `begin` is the
+/// one way into it. VenueVisit.Judge, shared with Android by its scenarios, says when a recorded
+/// visit began and when it is over, and what iOS gives a background app shapes the rest:
 ///
 /// 1. A session begins in front of the visitor. With the app opened and a venue tracked, the
 ///    tracker looks for it - a fix, and a few seconds of ranging the venue's beacons - and, the
@@ -54,7 +65,8 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     static let fencePrefix = "dimx-venue-"
     static let beaconsPrefix = "dimx-venue-beacons-"
     /// Of the twenty regions iOS monitors for an app (RegionBudget), what this takes at most: a
-    /// fence and a beacon region for four venues - the nearest ones, when more are watched.
+    /// fence and a beacon region for four venues where the visits are recorded, a fence for twice as
+    /// many where they are not - the nearest ones, when more are watched.
     static let maxWatchedVenues = 4
 
     /// How long one look ranges the tracked venues' beacons and waits for a fix.
@@ -163,8 +175,14 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     private var notificationsAllowed = false
     private var lastFix: CLLocation?
     private var permissionsCompletion: (() -> Void)?
+    /// Fences iOS was asked whether it has the phone inside: by itself it tells only of crossings.
+    private var askedState = Set<String>()
+    /// The look for the sign of a stay (VenueLook).
+    private lazy var visitLook = VenueLook(store: store) { [weak self] venue, accuracy in
+        self?.seen(venue, accuracy)
+    }
 
-    // The look for a venue
+    // The recording's look for a venue
     private var looking = false
     private var lookVenues: [VenueTrackingConfig] = []
     private var lookRanging: [UUID] = []
@@ -207,32 +225,37 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     // MARK: - The host's entry points
 
     /// From the host's `application(_:didFinishLaunchingWithOptions:)`, before anything else. iOS
-    /// relaunches the app in the background - for the location updates of a session a dead process
-    /// held, for a venue's region - with no scene and no `Context.initialize`, and hands what it
+    /// relaunches the app in the background - for a venue's region, for the location updates of a
+    /// session a dead process held - with no scene and no `Context.initialize`, and hands what it
     /// has to the location manager made here, or to nobody; and a session to be taken up has to
     /// be taken up as the process starts. Not the switch: that is `AppConfig.setVenueTrackingEnabled`,
     /// read as the context initializes and kept for this call, which does nothing while the config
     /// has not turned the tracking on. The DimensionX app calls it; an SDK host that wants the
     /// feature does the same, and declares what stands behind it - the location usage strings, the
-    /// `location` background mode, and Always location for the arrivals.
+    /// one for the location all the time among them, which is what iOS watches a region under.
     public static func launch(_ launchOptions: [UIApplication.LaunchOptionsKey: Any]?) {
         shared.start(launchOptions?[.location] != nil ? "launched for a location event" : "launch")
     }
 
-    /// The context's word (AppConfig.setVenueTrackingEnabled) and who this install is: on, kept
-    /// for the next launch and started now; off, every region let go and a running session ended.
-    static func applyConfig(enabled: Bool, appInstance: String) {
-        shared.applyHostConfig(enabled, appInstance)
+    /// The context's word (AppConfig.setVenueTrackingEnabled, and setVisitRecordingEnabled beside it)
+    /// and who this install is: on, kept for the next launch and started now; off, every region let go
+    /// and a running session ended.
+    static func applyConfig(enabled: Bool, recording: Bool, appInstance: String) {
+        shared.applyHostConfig(enabled, recording, appInstance)
     }
 
-    private func applyHostConfig(_ enabled: Bool, _ appInstance: String) {
+    private func applyHostConfig(_ enabled: Bool, _ recording: Bool, _ appInstance: String) {
         var desired = store.desired()
         let was = VenueTrackingStore.hostEnabled(desired)
         if !enabled && !was && VenueTrackingStore.dimensions(desired).isEmpty {
             return   // never used on this install: nothing to write
         }
         let info = Bundle.main.infoDictionary
+        if enabled && recording != VenueVisit.bool(desired, "host_recording") {
+            store.log("the host turned the recording of visits \(recording ? "on" : "off")")
+        }
         desired["host_enabled"] = enabled
+        desired["host_recording"] = recording
         desired["app_instance"] = appInstance
         desired["app"] = [
             "version": (info?["CFBundleShortVersionString"] as? String) ?? "",
@@ -265,16 +288,19 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         refreshStanding()
         store.log("started (\(why)), app \(VenueTracker.appStateName()), \(manager.monitoredRegions.count) region(s) monitored for the app")
         restoreOrClose(appActive ? "app_open" : "restart")
+        settleStays()
         syncRegions()
         sweep()
         if appActive && session == nil {
-            look()
+            lookAround()
         }
     }
 
     private func stop() {
         guard started else { return }
         endByRequest("disabled", "host")
+        settleStays()
+        visitLook.stop()
         stopLooking()
         endArrivalSample()
         if let manager = manager {
@@ -364,7 +390,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         sync(enable ? "enabled" : "disabled")
         if enable && appActive && session == nil {
             // The visitor is in the app, perhaps at the venue: look now rather than at the next opening.
-            look()
+            lookAround()
         }
         return ""
     }
@@ -385,8 +411,9 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         var root: [String: Any] = [
             "available": VenueTrackingStore.hostEnabled(desired),
             "platform": "ios",
-            // What "start by itself" comes to: the session begins where the region woke the app,
-            // as on Android (until 2026-11-20 "arrival": noted, and recorded from the opening).
+            "records": VenueTrackingStore.recording(desired),
+            // What "start by itself" comes to: the visit itself begins at the venue's fence, as on
+            // Android (until 2026-11-20 "arrival": noted, and recorded from the opening).
             "auto_start_mode": "session",
             "permissions": [
                 "location": location,
@@ -405,7 +432,8 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
                 "background_restricted": UIApplication.shared.backgroundRefreshStatus != .available,
                 "power_save": ProcessInfo.processInfo.isLowPowerModeEnabled,
                 "battery_unrestricted": true,
-                "background_mode_missing": !VenueTracker.hasLocationBackgroundMode(),
+                // The recording's alone: iOS watches a region for an app without it.
+                "background_mode_missing": VenueTrackingStore.recording(desired) && !VenueTracker.hasLocationBackgroundMode(),
             ],
         ]
 
@@ -414,7 +442,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         for dimension in VenueTrackingStore.dimensions(desired) {
             guard let venue = VenueTrackingStore.venue(desired, dimension),
                   let config = VenueTrackingStore.config(desired, dimension) else { continue }
-            venues.append([
+            var item: [String: Any] = [
                 "dimension": dimension,
                 "name": config.name,
                 "enabled": VenueTrackingStore.tracked(desired, state, dimension),
@@ -422,7 +450,11 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
                 "beacons": config.uuid != nil,
                 "account": VenueVisit.string(venue, "account"),
                 "fence_watched": watched.contains(config.fenceIdentifier),
-            ])
+            ]
+            if let stay = VenueStays.status(state, dimension) {
+                item["stay"] = stay
+            }
+            venues.append(item)
         }
         root["venues"] = venues
 
@@ -483,7 +515,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     /// The page has the session where it belongs: the device's copy goes. Never the one being written.
     @discardableResult
     public func removeSession(_ id: String) -> Bool {
-        if id == activeSessionId() {
+        if id == activeSessionId() || VenueStays.open(store.state(), store.sessionsDirectory)[id] != nil {
             return false
         }
         let removed = VenueSessionFile.remove(store.sessionsDirectory, id)
@@ -494,13 +526,22 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     }
 
     /// Debug builds: `enable`, `enable_auto` and `disable` are the visitor's choice for the first
-    /// configured venue, `start` begins a session there with no evidence asked (the judge still
-    /// wants some), `stop` ends the running one, `status` logs the standing, `notices` the notice
-    /// due and the one shown. `account` is whose visits an `enable` makes them - what the sessions
-    /// carry and are sent under; a session of the default goes to no real account.
-    public func selfTest(_ what: String, account: String = "self-test") {
+    /// configured venue, `status` logs the standing. `arrive`, `stay`, `leave` and `seen` are the signs
+    /// of a visit, told `minutesAgo` - in the order they would come, a visit of an hour takes a minute.
+    /// Where the host records, `start` begins a session with no evidence asked (the judge still wants
+    /// some), `stop` ends the running one, and `notices` logs the notice due and the one shown.
+    /// `account` is whose visits an `enable` makes them - what they carry and are sent under; those of
+    /// the default go to no real account.
+    public func selfTest(_ what: String, account: String = "self-test", minutesAgo: Int = 0) {
         let desired = store.desired()
         let dimension = VenueTrackingStore.dimensions(desired).first ?? ""
+        let signs: [String: VenueStay.Sign] = ["arrive": .enter, "stay": .dwell, "leave": .exit, "seen": .seen]
+        if let sign = signs[what] {
+            store.log("self-test \(what): as of \(minutesAgo) min ago")
+            let watched = sign != .seen || VenueTrackingStore.config(desired, dimension).map(isWatched) ?? false
+            tell(sign, dimension, at: VenueTracker.wall() - Int64(minutesAgo) * 60_000, watched: watched)
+            return
+        }
         switch what {
         case "enable", "enable_auto", "disable":
             let choice: [String: Any] = ["dimension": dimension, "enabled": what != "disable", "auto_start": what == "enable_auto", "account": account]
@@ -551,11 +592,11 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
 
     // MARK: - Permissions
 
-    /// The opt-in. Without `background`: location while the app is in use, precise - what a
-    /// session cannot do without. With it: location all the time, which is what lets iOS wake the
-    /// app at a venue's region; asked of a visitor who chose that, as the one-time upgrade from
-    /// "While Using". Whatever the answers, the regions are registered with what is held, the page
-    /// hears the standing, and `completion` runs.
+    /// The opt-in. Without `background`: location while the app is in use, precise - a venue is told
+    /// from the street beside it by no less. With it: location all the time, which is what lets iOS
+    /// watch a venue's region and wake the app there; asked of a visitor who chose that, as the
+    /// one-time upgrade from "While Using". Whatever the answers, the regions are registered with
+    /// what is held, the page hears the standing, and `completion` runs.
     public func requestPermissions(background: Bool, _ completion: @escaping () -> Void) {
         guard let manager = manager else {
             store.log("permissions asked for with the tracking off")
@@ -574,7 +615,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
             manager.requestAlwaysAuthorization()
             awaitAuthorization()
         case .denied, .restricted:
-            Toast.show("Location is off for this app. To record your visits, allow it in Settings.")
+            Toast.show("Location is off for this app. To notice your visits, allow it in Settings.")
             finishPermissions()
         default:
             finishPermissions()
@@ -596,7 +637,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
             guard let self = self else { return }
             self.syncRegions()
             if self.appActive && self.session == nil {
-                self.look()
+                self.lookAround()
             }
             self.notifyChanged()
             completion()
@@ -660,20 +701,24 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
 
     // MARK: - What is wanted against what is
 
-    /// Brings what is in line with what is wanted: a session whose venue is no longer tracked
-    /// ends, one nothing is recording is closed when it stopped too long ago, and the regions
-    /// follow the venues watched.
+    /// Brings what is in line with what is wanted: the stays that are over are closed, a session
+    /// whose venue is no longer tracked ends, one nothing is recording is closed when it stopped too
+    /// long ago or the host records no more, and the regions follow the venues watched.
     private func sync(_ why: String) {
         guard started else {
             notifyChanged()
             return
         }
         let desired = store.desired()
+        let recording = VenueTrackingStore.recording(desired)
+        settleStays()
         var state = store.state()
         if let session = session {
             let dimension = session.config.dimension
             if !VenueTrackingStore.tracked(desired, state, dimension) {
                 endByRequest(VenueTrackingStore.config(desired, dimension) == nil ? "config_removed" : "disabled", "visitor")
+            } else if !recording {
+                endByRequest("disabled", "host")
             }
         } else if let kept = state["session"] as? [String: Any] {
             let id = VenueVisit.string(kept, "id")
@@ -683,7 +728,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
             var close: String?
             if config == nil || !VenueTrackingStore.tracked(desired, state, dimension) {
                 close = config == nil ? "config_removed" : "disabled"
-            } else if let config = config, silent > config.rules.resumeWindowMs {
+            } else if let config = config, !recording || silent > config.rules.resumeWindowMs {
                 close = "interrupted"
             }
             if let close = close {
@@ -692,7 +737,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
             }
         }
         if let arrival = state["arrival"] as? [String: Any],
-           !VenueTrackingStore.tracked(desired, state, VenueVisit.string(arrival, "dimension")) {
+           !recording || !VenueTrackingStore.tracked(desired, state, VenueVisit.string(arrival, "dimension")) {
             state = store.state()
             state.removeValue(forKey: "arrival")
             store.writeState(state)
@@ -724,6 +769,74 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         notifyChanged()
     }
 
+    // MARK: - The stays
+
+    private func stays() -> VenueStays {
+        VenueStays(sessionsDirectory: store.sessionsDirectory, device: VenueTracker.device(),
+                   bootedAt: VenueTracker.wall() - VenueTracker.elapsed(), log: { [store] line in store.log(line) })
+    }
+
+    /// What iOS said of a venue's fence, or the look found: a sign of the stay there, where the visitor
+    /// tracks the venue. What the backend has to hear of it is sent at once, in the seconds iOS gives
+    /// the event.
+    private func tell(_ sign: VenueStay.Sign, _ dimension: String, at t: Int64, watched: Bool, accuracy: Double = -1) {
+        let desired = store.desired()
+        var state = store.state()
+        guard !VenueTrackingStore.recording(desired), let config = VenueTrackingStore.config(desired, dimension),
+              VenueTrackingStore.tracked(desired, state, dimension) else { return }
+        let news = stays().sign(desired, &state, config, sign, at: t, watched: watched, accuracy: accuracy)
+        store.writeState(state)
+        notifyChanged()
+        if news {
+            VenueUploader.shared.kick(sign.rawValue, activeId: activeSessionId())
+        }
+    }
+
+    /// The look found the phone inside the venue's fence. Where the fence is watched and iOS has not
+    /// said that the phone is inside, it is asked: it tells of a leaving only of one it has inside.
+    private func seen(_ venue: VenueTrackingConfig, _ accuracy: Double) {
+        let watched = isWatched(venue)
+        tell(.seen, venue.dimension, at: VenueTracker.wall(), watched: watched, accuracy: accuracy)
+        if watched && !VenueStays.held(store.state(), venue.dimension),
+           let fence = manager?.monitoredRegions.first(where: { $0.identifier == venue.fenceIdentifier }) {
+            askState(fence)
+        }
+    }
+
+    private func askState(_ fence: CLRegion) {
+        askedState.insert(fence.identifier)
+        manager?.requestState(for: fence)
+    }
+
+    /// Closes the stays that time has ended, or the visitor: nothing wakes the app for either.
+    func settleStays() {
+        var state = store.state()
+        if stays().settle(store.desired(), &state, now: VenueTracker.wall()) {
+            store.writeState(state)
+        }
+    }
+
+    /// Whether the fence is watched: it is registered, and iOS wakes the app for it - which takes the
+    /// precise location all the time, and Background App Refresh.
+    private func isWatched(_ config: VenueTrackingConfig) -> Bool {
+        guard let manager = manager, locationServicesOn else { return false }
+        return manager.authorizationStatus == .authorizedAlways && manager.accuracyAuthorization == .fullAccuracy
+            && UIApplication.shared.backgroundRefreshStatus == .available
+            && manager.monitoredRegions.contains { $0.identifier == config.fenceIdentifier }
+    }
+
+    /// The app is in front: it is looked whether the phone is at a venue - for the sign of a stay, or
+    /// for a recording to begin where the host records.
+    private func lookAround() {
+        if VenueTrackingStore.recording(store.desired()) {
+            visitLook.stop()
+            look()
+        } else {
+            stopLooking()
+            visitLook.start()
+        }
+    }
+
     /// Closes a session nothing is writing, and forgets it in `state` (the caller writes the state).
     private func closeStale(_ state: inout [String: Any], _ id: String, why: String, detail: String) {
         VenueSessionFile.finish(store.sessionsDirectory, id, why: why, by: "unobserved")
@@ -746,11 +859,12 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     /// The regions follow the venues the visitor asked to be watched, within what iOS allows: the
     /// location all the time and precise - a region event reaches a background app under nothing
     /// less - and the app's twenty regions, of which this takes what the rest of the app leaves,
-    /// eight at most. With more venues than that, the one a session or an arrival is about comes
-    /// first, then the nearest.
+    /// eight at most. With more venues than that, the one a stay, a session or an arrival is about
+    /// comes first, then the nearest. The beacon regions are the recording's.
     private func syncRegions() {
         guard let manager = manager else { return }
         let desired = store.desired()
+        let recording = VenueTrackingStore.recording(desired)
         let state = store.state()
         let mine = manager.monitoredRegions.filter { VenueTracker.venue(of: $0) != nil }
         var wanted: [VenueTrackingConfig] = []
@@ -766,6 +880,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         }
         let first = Set([session?.config.dimension ?? VenueVisit.string((state["session"] as? [String: Any]) ?? [:], "dimension"),
                          VenueVisit.string((state["arrival"] as? [String: Any]) ?? [:], "dimension")])
+            .union(VenueStays.dimensions(state))
         let from = lastFix ?? manager.location
         func rank(_ config: VenueTrackingConfig) -> Double {
             if first.contains(config.dimension) {
@@ -780,17 +895,18 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         var keep = Set<String>()
         var left: [String] = []
         for config in wanted {
-            let need = config.uuid != nil ? 2 : 1
+            let beacons = recording && config.uuid != nil
+            let need = beacons ? 2 : 1
             if need > room {
                 left.append(config.name)
                 continue
             }
             room -= need
             keep.insert(config.fenceIdentifier)
-            if config.uuid != nil {
+            if beacons {
                 keep.insert(config.beaconsIdentifier)
             }
-            register(config, manager, mine)
+            register(config, manager, mine, beacons: beacons)
         }
         for region in mine where !keep.contains(region.identifier) {
             manager.stopMonitoring(for: region)
@@ -802,7 +918,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    private func register(_ config: VenueTrackingConfig, _ manager: CLLocationManager, _ existing: Set<CLRegion>) {
+    private func register(_ config: VenueTrackingConfig, _ manager: CLLocationManager, _ existing: Set<CLRegion>, beacons: Bool) {
         let radius = min(config.fence.radius, manager.maximumRegionMonitoringDistance)
         let same = existing.first { $0.identifier == config.fenceIdentifier } as? CLCircularRegion
         if same == nil || abs(same!.center.latitude - config.fence.lat) > 1e-7 || abs(same!.center.longitude - config.fence.lng) > 1e-7
@@ -814,7 +930,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
             manager.startMonitoring(for: fence)
             store.log("fence registered: \(config.name), \(Int(radius.rounded())) m round \(config.fence.lat),\(config.fence.lng)")
         }
-        if let uuid = config.uuid {
+        if beacons, let uuid = config.uuid {
             let known = existing.first { $0.identifier == config.beaconsIdentifier } as? CLBeaconRegion
             if known?.uuid != uuid {
                 let beacons = CLBeaconRegion(uuid: uuid, identifier: config.beaconsIdentifier)
@@ -839,22 +955,44 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// A fence newly watched: iOS tells of the crossings from here on, and whether the phone is
+    /// inside already only when asked.
+    public func locationManager(_ manager: CLLocationManager, didStartMonitoringFor region: CLRegion) {
+        guard let venue = VenueTracker.venue(of: region), !venue.beacons, !VenueTrackingStore.recording(store.desired()) else { return }
+        askState(region)
+    }
+
+    /// The answer - and, with every crossing, the same once more, which is the crossing's to say.
+    public func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+        guard state != .unknown, askedState.remove(region.identifier) != nil, let venue = VenueTracker.venue(of: region) else { return }
+        store.log("asked of a fence it watches, iOS has the phone \(state == .inside ? "inside" : "outside") it: \(region.identifier)")
+        if state == .inside {
+            tell(.enter, venue.dimension, at: VenueTracker.wall(), watched: true)
+        }
+    }
+
     public func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
         if let region = region, VenueTracker.venue(of: region) != nil {
             store.log("region monitoring failed for [\(region.identifier)]: \(error.localizedDescription)")
         }
     }
 
-    /// A venue's fence or its beacon region was crossed. A running session of that venue takes it
-    /// as evidence; otherwise an entry is an arrival - noted, a kept session taken up, and behind
-    /// the visitor a session begun (beginAtArrival) - and the fence's exit closes what nothing is
-    /// recording.
+    /// A venue's fence or its beacon region was crossed. Of the fence, that is a sign of the stay.
+    /// Where the host records, a running session of that venue takes it as evidence; otherwise an
+    /// entry is an arrival - noted, a kept session taken up, and behind the visitor a session begun
+    /// (beginAtArrival) - and the fence's exit closes what nothing is recording.
     private func regionEvent(_ dimension: String, beacons: Bool, entered: Bool) {
         let desired = store.desired()
         var state = store.state()
         let config = VenueTrackingStore.config(desired, dimension)
         let now = VenueTracker.wall()
         store.log("\(entered ? "entered" : "left") the \(beacons ? "beacons" : "fence") of \(config?.name ?? dimension), app \(VenueTracker.appStateName())")
+        guard VenueTrackingStore.recording(desired) else {
+            if !beacons {
+                tell(entered ? .enter : .exit, dimension, at: now, watched: true)
+            }
+            return
+        }
 
         if let session = session, session.config.dimension == dimension {
             alive(now)
@@ -1046,10 +1184,11 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
             looks = 0
             restoreOrClose("app_open")
             if session == nil {
-                look()
+                lookAround()
             }
         }
         refreshStanding()
+        settleStays()
         syncRegions()
         notifyChanged()
         // The app in front is a network as likely as it gets: what waits to be sent is tried now.
@@ -1076,6 +1215,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         if looking && session == nil {
             store.log("stopped looking for a venue: the app left the screen" + (lookSaw.isEmpty ? "" : " (\(lookSaw))"))
         }
+        visitLook.stop()
         stopLooking()
         if session != nil {
             write(event("app_inactive"))
@@ -1086,6 +1226,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     private func appEnteredBackground() {
         if appActive {
             conditionChanged { appActive = false }
+            visitLook.stop()
             stopLooking()
         }
         if session != nil {
@@ -1134,7 +1275,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         updateListening()
     }
 
-    // MARK: - Looking for a venue
+    // MARK: - The recording: looking for a venue
 
     /// One look, with the app in front: the tracked venues' beacons ranged for a few seconds, and a fix.
     private func look() {
@@ -1222,11 +1363,12 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    // MARK: - Beginning, and taking up again
+    // MARK: - The recording: beginning, and taking up again
 
     /// A session no process is recording, found as this one starts or the app is opened: taken up
-    /// when it is still wanted, recent enough and allowed, closed when it is not, and left to wait
-    /// for the app when only the permission to go on from here is missing.
+    /// when it is still wanted, recent enough and allowed, closed when it is not - or the host
+    /// records no more - and left to wait for the app when only the permission to go on from here is
+    /// missing.
     private func restoreOrClose(_ reason: String) {
         guard session == nil, let manager = manager else { return }
         let desired = store.desired()
@@ -1239,6 +1381,12 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
             closeStale(&state, id, why: VenueTrackingStore.config(desired, dimension) == nil ? "config_removed" : "disabled",
                        detail: "found at \(reason)")
             store.writeState(state)
+            return
+        }
+        guard VenueTrackingStore.recording(desired) else {
+            closeStale(&state, id, why: "interrupted", detail: "the host records no more")
+            store.writeState(state)
+            clearNotice()
             return
         }
         if silent > config.rules.resumeWindowMs {
@@ -1270,9 +1418,14 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
     /// Begins recording at the venue: takes up the session a dead process left when it is this
     /// venue's and recent enough, or - in front of the visitor - opens a new one, and starts the
     /// sources. `fix` or `beacon` is what the look found, handed to the judge as its first
-    /// evidence. False when the location is not allowed or the file could not be opened.
+    /// evidence. False when the host does not record, the location is not allowed or the file could
+    /// not be opened.
     @discardableResult
     private func begin(_ config: VenueTrackingConfig, reason: String, fix: CLLocation?, beacon: Bool) -> Bool {
+        guard VenueTrackingStore.recording(store.desired()) else {
+            store.log("no session of \(config.name) (\(reason)): the host does not record the visits")
+            return false
+        }
         guard let manager = manager, session == nil else { return false }
         let status = manager.authorizationStatus
         guard status == .authorizedWhenInUse || status == .authorizedAlways else {
@@ -1419,7 +1572,7 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
             "reason": session.reason,
             "account": session.account,
             "app_instance": VenueVisit.string(desired, "app_instance"),
-            "device": ["model": VenueTracker.deviceModel(), "os": "iOS " + UIDevice.current.systemVersion],
+            "device": VenueTracker.device(),
             "tz_offset_min": TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: Double(session.startedAt) / 1000)) / 60,
             "config": session.config.toJson(),
             "standing": [
@@ -2292,11 +2445,13 @@ public final class VenueTracker: NSObject, CLLocationManagerDelegate {
         return state == .charging || state == .full
     }
 
-    private static func deviceModel() -> String {
+    /// What a visit's header says of the phone.
+    private static func device() -> [String: Any] {
         var info = utsname()
         uname(&info)
-        return withUnsafePointer(to: &info.machine) {
+        let model = withUnsafePointer(to: &info.machine) {
             $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(validatingUTF8: $0) ?? "" }
         }
+        return ["model": model, "os": "iOS " + UIDevice.current.systemVersion]
     }
 }

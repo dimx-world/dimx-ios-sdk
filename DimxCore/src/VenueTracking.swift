@@ -68,7 +68,9 @@ struct VenueSampling {
 /// advertise under, how a visit is sampled and how long the judge waits. The page hands it over
 /// as JSON (WebViewCtrl's SET_VENUE_TRACKING_CONFIG); only the dimension and the fence are
 /// required. Every venue may start a visit by itself at its fence - whether this phone does is
-/// the visitor's choice (VenueTrackingStore).
+/// the visitor's choice (VenueTrackingStore). The fence, and `stay` of the rules, is what tells a
+/// visit (VenueStay); the site, the beacons, the sampling and the rest of the rules are the
+/// recording's, and stand idle where the host has it off (AppConfig.setVisitRecordingEnabled).
 /// android-app's VenueTrackingConfig has the JSON spelled out.
 final class VenueTrackingConfig: CustomStringConvertible {
     static let minFenceRadius = 100.0
@@ -89,6 +91,8 @@ final class VenueTrackingConfig: CustomStringConvertible {
     let beaconPlaces: [Any]?
     let sampling: VenueSampling
     let rules: VenueVisit.Rules
+    /// What makes a stay inside the fence a visit, and ends it.
+    let stay: VenueStay.Rules
     /// The page's own gateway, through which a session is sent (VenueUpload) - what a confirmed
     /// visit has recorded every `upload_interval_s` while it goes on, and the rest when it is over;
     /// empty when the page named none - a visit is recorded as ever and nothing is sent. It goes
@@ -96,8 +100,9 @@ final class VenueTrackingConfig: CustomStringConvertible {
     let uploadGateway: String
 
     private init(dimension: String, name: String, fence: VenueCircle, site: VenueCircle, uuid: UUID?, beaconPlaces: [Any]?,
-                 sampling: VenueSampling, rules: VenueVisit.Rules, uploadGateway: String) {
+                 sampling: VenueSampling, rules: VenueVisit.Rules, stay: VenueStay.Rules, uploadGateway: String) {
         self.uploadGateway = uploadGateway
+        self.stay = stay
         self.dimension = dimension
         self.name = name
         self.fence = fence
@@ -156,9 +161,10 @@ final class VenueTrackingConfig: CustomStringConvertible {
         if !gateway.isEmpty && !gateway.hasPrefix("https://") && !gateway.hasPrefix("http://") {
             throw VenueTrackingError.invalid("upload.gateway must be an http(s) url")
         }
+        let rules = root["rules"] as? [String: Any]
         return VenueTrackingConfig(dimension: dimension, name: name, fence: fence, site: site, uuid: uuid, beaconPlaces: places,
                                    sampling: VenueSampling.from(root["sampling"] as? [String: Any]),
-                                   rules: VenueVisit.Rules.from(root["rules"] as? [String: Any]), uploadGateway: gateway)
+                                   rules: VenueVisit.Rules.from(rules), stay: VenueStay.Rules.from(rules), uploadGateway: gateway)
     }
 
     private static func circle(_ json: [String: Any]?, _ what: String, _ minRadius: Double, _ maxRadius: Double) throws -> VenueCircle? {
@@ -176,9 +182,11 @@ final class VenueTrackingConfig: CustomStringConvertible {
     }
 
     func toJson() -> [String: Any] {
+        var all = rules.toJson()
+        stay.add(to: &all)
         var root: [String: Any] = [
             "dimension": dimension, "name": name, "fence": fence.toJson(), "site": site.toJson(),
-            "sampling": sampling.toJson(), "rules": rules.toJson(),
+            "sampling": sampling.toJson(), "rules": all,
         ]
         if let uuid = uuid {
             var beacons: [String: Any] = ["uuid": uuid.uuidString.lowercased()]
@@ -187,10 +195,23 @@ final class VenueTrackingConfig: CustomStringConvertible {
             }
             root["beacons"] = beacons
         }
+        addUpload(&root)
+        return root
+    }
+
+    /// What of the config a visit told by the fence goes by, for its header: nothing of the recording's.
+    func fenceJson() -> [String: Any] {
+        var theirs: [String: Any] = [:]
+        stay.add(to: &theirs)
+        var root: [String: Any] = ["dimension": dimension, "name": name, "fence": fence.toJson(), "rules": theirs]
+        addUpload(&root)
+        return root
+    }
+
+    private func addUpload(_ root: inout [String: Any]) {
         if !uploadGateway.isEmpty {
             root["upload"] = ["gateway": uploadGateway]
         }
-        return root
     }
 
     var description: String {
@@ -203,9 +224,10 @@ final class VenueTrackingConfig: CustomStringConvertible {
 /// excluded from backups, since where a visitor has been is not something a backup or a new
 /// phone should carry, and readable from the first unlock on, since a session is written with
 /// the phone locked. Two documents, as on Android: `desired` is what is wanted - the host's
-/// switch, per venue its config and the visitor's choice - and `state` is what is: the running
-/// session, an arrival noticed, a venue turned off. Read afresh at every use; nothing is held in
-/// memory between the events, each of which may arrive in a process just launched for it.
+/// switches, per venue its config and the visitor's choice - and `state` is what is: the stays at
+/// the venues (VenueStays), a recording's running session and an arrival noticed, a venue turned
+/// off. Read afresh at every use; nothing is held in memory between the events, each of which may
+/// arrive in a process just launched for it.
 final class VenueTrackingStore {
     static let logFileName = "venue-tracking.log"
     private static let logMaxBytes = 512 * 1024
@@ -248,6 +270,12 @@ final class VenueTrackingStore {
 
     static func hostEnabled(_ desired: [String: Any]) -> Bool {
         VenueVisit.bool(desired, "host_enabled")
+    }
+
+    /// Whether the host records the visits (AppConfig.setVisitRecordingEnabled); off, the venue's
+    /// fence tells them and nothing is recorded.
+    static func recording(_ desired: [String: Any]) -> Bool {
+        hostEnabled(desired) && VenueVisit.bool(desired, "host_recording")
     }
 
     /// One venue's entry of `desired`: {config, enabled, auto_start, account, since}.
@@ -369,6 +397,11 @@ enum VenueSessionFile {
     static func validId(_ id: String?) -> Bool {
         guard let id = id else { return false }
         return id.range(of: "^[0-9]{1,20}-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4}$", options: .regularExpression) != nil
+    }
+
+    /// How far a file goes, in bytes; 0 for none.
+    static func length(_ file: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
     static func file(_ dir: URL, _ id: String) -> URL {

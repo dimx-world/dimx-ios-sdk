@@ -12,7 +12,14 @@ import UIKit
 /// upload is kept between runs (`uploads.json`): how far it got, that it is whole there, or that
 /// the service refused it for good, which ends the trying.
 ///
-/// Two ways a session goes: while a visit the judge confirmed goes on, what has been written of
+/// A visit told by the venue's fence (VenueStays) goes as its signs come, a line or two at a time
+/// (`run`), each time with how long until it is over if nothing more is heard (`done_in_ms`): the
+/// phone will be asleep by then, and the service closes the visit itself. What the phone has to say
+/// after that - a sign that found no network until then, the end it comes to write - is taken all the
+/// same, and the visit made again with it. While the visit goes on a failure counts toward nothing:
+/// its next sign tries again, and its end does.
+///
+/// Two ways a recorded one goes: while a visit the judge confirmed goes on, what has been written of
 /// it every `upload_interval_s` (`live`) - every whole line so far, never the end, a failure
 /// tried again at the next interval and counted toward nothing; and when it is over, the rest
 /// with the last piece saying so (`run`), which is when the service makes the visit of it. Both
@@ -54,11 +61,12 @@ enum VenueUpload {
     static let request = "LOYALTY_UPLOAD_VISIT_SESSION"
     /// One piece: small enough for a poor connection to carry, large enough that a long visit is a handful.
     static let pieceBytes = 64 * 1024
-    /// A session the network or the service failed this many runs is left alone.
+    /// A session that is over and that the network or the service failed this many runs is left alone.
     static let maxTries = 40
     private static let maxRounds = 4096
 
     struct Outcome: CustomStringConvertible {
+        /// Sessions the service holds all there is of after this run, of those it had to send.
         var sent = 0
         var refused = 0
         var waiting = 0
@@ -94,11 +102,19 @@ enum VenueUpload {
         VenueVisit.bool((uploads[id] as? [String: Any]) ?? [:], "done")
     }
 
-    /// The sessions that are over and whose upload is not settled, oldest first.
-    static func pending(_ dir: URL, _ uploads: [String: Any], activeId: String?) -> [URL] {
+    /// The sessions with something to send, oldest first: those that are over and whose upload is not
+    /// settled, and of the stays going on (`open`, VenueStays.open) those with a line the service has
+    /// not been sent.
+    static func pending(_ dir: URL, _ uploads: [String: Any], activeId: String?, open: [String: VenueStays.Open]) -> [URL] {
         VenueSessionFile.files(dir).filter { file in
             let id = VenueSessionFile.idOf(file)
-            return id != activeId && !settled(uploads, id) && VenueSessionFile.end(file) != nil
+            if id == activeId || settled(uploads, id) {
+                return false
+            }
+            if let going = open[id] {
+                return going.bytes > VenueVisit.int64((uploads[id] as? [String: Any]) ?? [:], "sent")
+            }
+            return VenueSessionFile.end(file) != nil
         }
     }
 
@@ -112,15 +128,17 @@ enum VenueUpload {
     }
 
     /// One run over what is pending. `uploads` is changed in place - the caller writes it - and is
-    /// held to the sessions the directory still has.
-    static func run(_ dir: URL, uploads: inout [String: Any], activeId: String?, transport: VenueUploadTransport,
+    /// held to the sessions the directory still has. `open` is the stays going on (VenueStays.open):
+    /// each is sent as far as it went when that was taken, and the service is told when it is over if
+    /// the phone gives no further sign.
+    static func run(_ dir: URL, uploads: inout [String: Any], activeId: String?, open: [String: VenueStays.Open], transport: VenueUploadTransport,
                     generics: VenueGenerics, now: Int64, log: (String) -> Void) -> Outcome {
         var outcome = Outcome()
         for id in uploads.keys where !FileManager.default.fileExists(atPath: VenueSessionFile.file(dir, id).path) {
             uploads.removeValue(forKey: id)
         }
         var unreachable = false
-        for file in pending(dir, uploads, activeId: activeId) {
+        for file in pending(dir, uploads, activeId: activeId, open: open) {
             let id = VenueSessionFile.idOf(file)
             var entry = (uploads[id] as? [String: Any]) ?? [:]
             defer { uploads[id] = entry }
@@ -149,27 +167,42 @@ enum VenueUpload {
                 continue
             }
             let device = VenueVisit.string(header, "app_instance")
+            let going = open[id]
+            let doneInMs = going.map { max(0, $0.overAt - now) }
             do {
                 let generic = try generics.of(transport, gateway, device)
-                if let refused = try send(file, id: id, dimension: VenueVisit.string(header, "venue"), account: account, device: device,
-                                          generic: generic, entry: &entry, transport: transport, end: fileLength(file), finishing: true) {
+                let sent = try send(file, id: id, dimension: VenueVisit.string(header, "venue"), account: account, device: device, generic: generic,
+                                    entry: &entry, transport: transport, end: going?.bytes ?? VenueSessionFile.length(file),
+                                    finishing: going == nil, doneInMs: doneInMs)
+                if let refused = sent.refused {
                     refuse(refused)
-                } else {
+                    continue
+                }
+                entry.removeValue(forKey: "error")
+                entry.removeValue(forKey: "tries")
+                outcome.sent += 1
+                let held = VenueVisit.int64(entry, "sent")
+                if sent.complete {
                     entry["done"] = true
                     entry["at"] = now
-                    entry.removeValue(forKey: "error")
-                    outcome.sent += 1
-                    log("upload: session \(id) is whole at the service - \(VenueVisit.int64(entry, "sent")) bytes through \(generic)")
+                    log("upload: session \(id) is whole at the service - \(held) bytes through \(generic)")
+                } else {
+                    log("upload: session \(id) so far is at the service - \(held) bytes through \(generic), "
+                        + "over in \((doneInMs ?? 0) / 60_000) min if nothing more comes")
                 }
             } catch {
                 generics.forget(gateway)
-                let tries = Int(VenueVisit.number(entry, "tries", 0)) + 1
-                entry["tries"] = tries
                 entry["error"] = "\(error)"
                 entry["tried_at"] = now
                 outcome.waiting += 1
                 unreachable = true
-                log("upload: session \(id) not sent (try \(tries)\(tries >= maxTries ? ", the last" : "")): \(error)")
+                if going != nil {
+                    log("upload: session \(id) so far not sent, tried again: \(error)")
+                } else {
+                    let tries = Int(VenueVisit.number(entry, "tries", 0)) + 1
+                    entry["tries"] = tries
+                    log("upload: session \(id) not sent (try \(tries)\(tries >= maxTries ? ", the last" : "")): \(error)")
+                }
             }
         }
         return outcome
@@ -211,7 +244,7 @@ enum VenueUpload {
             }
             let generic = try generics.of(transport, gateway, device)
             if let refused = try send(file, id: id, dimension: VenueVisit.string(header ?? [:], "venue"), account: account, device: device,
-                                      generic: generic, entry: &entry, transport: transport, end: written, finishing: false) {
+                                      generic: generic, entry: &entry, transport: transport, end: written, finishing: false, doneInMs: nil).refused {
                 live.refused = refused
                 entry["refused"] = refused
                 log("upload: session \(id) is not sent: \(refused)")
@@ -247,12 +280,20 @@ enum VenueUpload {
         return generic
     }
 
+    /// What became of a file sent up to its end.
+    private struct Sent {
+        /// Why the service will never take it; nil where it did.
+        let refused: String?
+        /// The service calls the session whole: the visit is over there, and nothing more is taken.
+        let complete: Bool
+    }
+
     /// Sends what the service lacks of one file, up to `end`. Finishing - the visit over, `end` the
     /// file's length - the last piece says so (`done`) and the answer has to call the session
-    /// whole; otherwise reaching `end` is all. Nil when that is done, the reason when the service
-    /// refuses the session for good.
+    /// whole; otherwise reaching `end` is all, and the last piece says in how long the visit is over
+    /// where that is known (`doneInMs`).
     private static func send(_ file: URL, id: String, dimension: String, account: String, device: String, generic: String,
-                             entry: inout [String: Any], transport: VenueUploadTransport, end: Int64, finishing: Bool) throws -> String? {
+                             entry: inout [String: Any], transport: VenueUploadTransport, end: Int64, finishing: Bool, doneInMs: Int64?) throws -> Sent {
         var offset = max(0, min(end, VenueVisit.int64(entry, "sent")))
         for _ in 0..<maxRounds {
             let piece = try self.piece(file, offset: offset, max: pieceBytes, end: end)
@@ -264,20 +305,23 @@ enum VenueUpload {
             var body: [String: Any] = ["dimension": dimension, "session": id, "offset": offset, "text": String(decoding: piece, as: UTF8.self)]
             if last && finishing {
                 body["done"] = true
+            } else if last, let doneInMs = doneInMs {
+                body["done_in_ms"] = doneInMs
             }
             let json = try JSONSerialization.data(withJSONObject: ["header": head, "body": body])
             let answer = try object(transport.post(generic, json: String(decoding: json, as: UTF8.self)))
             let refused = VenueVisit.string(answer, "refused")
             if !refused.isEmpty {
-                return refused
+                return Sent(refused: refused, complete: false)
             }
             let next = answer["next"] == nil ? -1 : VenueVisit.int64(answer, "next")
             guard next >= 0, next <= end else {
                 throw VenueUploadError("the service says it holds \(next) bytes of \(end)")
             }
             entry["sent"] = next
-            if VenueVisit.bool(answer, "complete") || !finishing && next >= end {
-                return nil
+            let complete = VenueVisit.bool(answer, "complete")
+            if complete || !finishing && next >= end {
+                return Sent(refused: nil, complete: complete)
             }
             if next == offset {
                 // It stands where it stood: with nothing left to send it will not call the session
@@ -290,10 +334,6 @@ enum VenueUpload {
             offset = next
         }
         throw VenueUploadError("the upload did not finish in \(maxRounds) pieces")
-    }
-
-    private static func fileLength(_ file: URL) -> Int64 {
-        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
     /// The file from `offset`: at most `max` bytes cut at a line's end - or to the next line's end, or the file's, when one line
@@ -406,45 +446,44 @@ final class VenueUploadHttp: VenueUploadTransport {
     }
 }
 
-/// Runs the uploads on a queue of its own. The sessions that are over go when there is something
-/// to send: asked at a session's end, as the tracker starts in a process iOS launched - for the
-/// app's opening, a region, a session's location updates - and when the app comes to the front.
-/// iOS has no scheduler to hand this to without the host app declaring a task for it, so a run
-/// that left something unsent is tried again while the process lives, and otherwise at the next
-/// of those moments. What a confirmed visit has recorded while it goes on goes when the tracker
-/// asks (`kickLive`, every `upload_interval_s`). Each run holds a background task, which is what
-/// keeps a process that has just ended its location session alive for the seconds a visit's file
-/// takes. The queue is serial: one sending at a time, and the generic services the gateways named
-/// are kept on it.
+/// Runs the uploads on a queue of its own. What of the visits is unsent goes when there is something
+/// to send: asked at each sign of a stay worth a record and at a session's end, as the tracker starts
+/// in a process iOS launched - for the app's opening, a region, a session's location updates - and
+/// when the app comes to the front. iOS has no scheduler to hand this to without the host app
+/// declaring a task for it, so a run that left something unsent is tried again while the process
+/// lives - one try waiting at a time - and otherwise at the next of those moments. What a confirmed visit has recorded while it
+/// goes on goes when the tracker asks (`kickLive`, every `upload_interval_s`). Each run holds a
+/// background task, which is what keeps a process iOS woke for a venue's fence, or one that has just
+/// ended its location session, alive for the seconds a visit's file takes. The queue is serial: one
+/// sending at a time, and the generic services the gateways named are kept on it.
 final class VenueUploader {
     static let shared = VenueUploader()
 
     private let queue = DispatchQueue(label: "world.dimx.venue-upload", qos: .utility)
     private let store = VenueTrackingStore()
     private let generics = VenueGenerics()
-    private var running = false
-    private var again = false
+    /// The next try of what a run left unsent, and how long after such a run it is.
+    private var retry: DispatchWorkItem?
     private var retryAfter: TimeInterval = 60
     /// Stands in for the network in a test; nil for the real one.
     var transport: VenueUploadTransport?
 
-    /// `activeId` is the session being written, which this never sends: its own end does.
+    /// `activeId` is the session being written, which this never sends: its own end does. Called on
+    /// the main thread, which writes the stays and their files: what is sent of them is what there is
+    /// now, and a sign that comes while this is under way asks for a run of its own.
     func kick(_ why: String, activeId: String?) {
+        let open = VenueStays.open(store.state(), store.sessionsDirectory)
         queue.async { [self] in
-            if running {
-                again = true
-                return
-            }
+            retry?.cancel()   // this is the next try
+            retry = nil
             var uploads = store.uploads()
-            guard !VenueUpload.pending(store.sessionsDirectory, uploads, activeId: activeId).isEmpty else { return }
-            running = true
+            guard !VenueUpload.pending(store.sessionsDirectory, uploads, activeId: activeId, open: open).isEmpty else { return }
             let task = BackgroundTask()
-            let outcome = VenueUpload.run(store.sessionsDirectory, uploads: &uploads, activeId: activeId,
+            let outcome = VenueUpload.run(store.sessionsDirectory, uploads: &uploads, activeId: activeId, open: open,
                                           transport: transport ?? VenueUploadHttp(), generics: generics,
                                           now: Int64(Date().timeIntervalSince1970 * 1000), log: { [store] line in store.log(line) })
             store.writeUploads(uploads)
             store.log("upload (\(why)): \(outcome)")
-            running = false
             task.end()
             if outcome.sent + outcome.refused > 0 {
                 DispatchQueue.main.async { VenueTracker.shared.uploadsChanged() }
@@ -452,13 +491,11 @@ final class VenueUploader {
             if outcome.waiting > 0 {
                 let wait = retryAfter
                 retryAfter = min(retryAfter * 2, 15 * 60)
-                queue.asyncAfter(deadline: .now() + wait) { [self] in rekick("after \(Int(wait)) s") }
+                let next = DispatchWorkItem { [self] in rekick("after \(Int(wait)) s") }
+                retry = next
+                queue.asyncAfter(deadline: .now() + wait, execute: next)
             } else {
                 retryAfter = 60
-                if again {
-                    again = false
-                    rekick("asked meanwhile")
-                }
             }
         }
     }
@@ -480,9 +517,11 @@ final class VenueUploader {
         }
     }
 
-    /// A run asked again from this queue: which session is being written is the tracker's to say, on the main thread.
+    /// A run asked again from this queue: which session is being written is the tracker's to say, on
+    /// the main thread, and a stay whose time has come is closed there first.
     private func rekick(_ why: String) {
         DispatchQueue.main.async { [self] in
+            VenueTracker.shared.settleStays()
             kick(why, activeId: VenueTracker.shared.currentSessionId())
         }
     }

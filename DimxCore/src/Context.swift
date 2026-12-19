@@ -95,7 +95,7 @@ public class Context: NSObject
         mAppConfig = appConfig
         mLocationManager = LocationManager()
         mPermissions = PermissionsManager(mLocationManager,
-                                          usesNotifications: appConfig.venueTrackingEnabled() || appConfig.pushNotificationsEnabled())
+                                          usesNotifications: appConfig.visitRecordingEnabled() || appConfig.pushNotificationsEnabled())
         mWindow = window
 
         refreshInterfaceOrientation()
@@ -126,9 +126,10 @@ public class Context: NSObject
             activateAudioSession()
         }
 
-        // The venue tracking: its switch and who this install is, kept for the app delegate's
+        // The venue tracking: its switches and who this install is, kept for the app delegate's
         // VenueTracker.launch, which a relaunch by iOS for a region event reaches and this does not.
-        VenueTracker.applyConfig(enabled: appConfig.venueTrackingEnabled(), appInstance: mSettings.appInstanceId())
+        VenueTracker.applyConfig(enabled: appConfig.venueTrackingEnabled(), recording: appConfig.visitRecordingEnabled(),
+                                 appInstance: mSettings.appInstanceId())
 
         if appConfig.pushNotificationsEnabled() {
             // A push tapped from here on; the one that started the app is the host's scene's to open.

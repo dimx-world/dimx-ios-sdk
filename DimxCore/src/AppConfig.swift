@@ -24,6 +24,7 @@ public class AppConfig
     private var mTelemetryEnabled: Bool = false
     private var mTelemetryApp: String = "ios-sdk"
     private var mVenueTrackingEnabled: Bool = false
+    private var mVisitRecordingEnabled: Bool = false
     // Push notifications (PushNotifications): off unless the host app turns them on - they take
     // the push capability, and the phone's question to its user.
     private var mPushNotificationsEnabled: Bool = false
@@ -123,20 +124,33 @@ public class AppConfig
         return mTelemetryEnabled
     }
 
-    /// Turns the venue tracking on (VenueTracker): for a venue the page configures and the
-    /// visitor enables, a visit is recorded from the app being opened there until the departure
-    /// is confirmed - fixes, the venue's beacons, and what was not observed - through app switches
-    /// and the locked screen, in a background location session iOS shows on the status bar. The
-    /// host also calls `VenueTracker.launch` from its app delegate, so a relaunch by iOS finds the
-    /// tracker and a session a dead process held is taken up, and declares the location usage
-    /// strings (When In Use; Always for arrivals noticed by themselves), the `location` background
-    /// mode, and a `VenueTracking` purpose under NSLocationTemporaryUsageDescriptionDictionary.
+    /// Turns the venue tracking on: for a venue the page configures and the visitor enables, the
+    /// platform hears when they came and when they left - times, and no position. iOS tells it by a
+    /// region round the venue, whatever the app is doing; where the visitor allowed the location only
+    /// while the app is in use, the app itself notices that it was opened there (VenueTracker). The
+    /// host also calls `VenueTracker.launch` from its app delegate, so that a relaunch by iOS for the
+    /// region finds the tracker, and declares the location usage strings (When In Use, and Always for
+    /// the region) and a `VenueTracking` purpose under NSLocationTemporaryUsageDescriptionDictionary.
     public func setVenueTrackingEnabled(_ value: Bool) {
         mVenueTrackingEnabled = value
     }
 
     func venueTrackingEnabled() -> Bool {
         return mVenueTrackingEnabled
+    }
+
+    /// Turns the recording of visits on, beside the venue tracking and in the region's place: from the
+    /// arrival until the departure is confirmed the app records its fixes, the venue's beacons and what
+    /// was not observed, through app switches and the locked screen, in a background location session
+    /// iOS shows on the status bar. Off: the recordings were not reliable enough to go by (2026-12-19),
+    /// and the code is kept for experiments. The host then declares the `location` background mode
+    /// too, which Apple takes only from an app that goes on using the location behind others.
+    public func setVisitRecordingEnabled(_ value: Bool) {
+        mVisitRecordingEnabled = value
+    }
+
+    func visitRecordingEnabled() -> Bool {
+        return mVenueTrackingEnabled && mVisitRecordingEnabled
     }
 
     /// Turns push notifications on: what the platform has to tell the user - a receipt was checked, a
