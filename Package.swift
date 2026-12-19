@@ -4,7 +4,7 @@
 import Foundation
 import PackageDescription
 
-let coreVersion = "0.1.7"
+let coreVersion = "0.1.8"
 
 // The engine: prebuilt xcframeworks - the ones the dimx-dev workspace builds
 // into Libs/ (`./dev ios`) when that directory exists, the published dxcore
@@ -42,11 +42,11 @@ if useLocalEngine {
 } else {
     print("[DimxWorld] ENGINE: published dxcore \(coreVersion) from dl.dimx.world (no Libs/ directory)")
     engineTargets = [
-        .binaryTarget(name: "dimx-core", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-core.xcframework.zip", checksum: "541b25789a602a519e185fbd0ff10d87ff2e4faa6935fc16573e3ce3edf15191"),
-        .binaryTarget(name: "dimx-net", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-net.xcframework.zip", checksum: "01e99d33ecfe14eba0ee5356f7e7d3639a271504874660c8765f8c1979ca35ed"),
-        .binaryTarget(name: "dimx-vision", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-vision.xcframework.zip", checksum: "733c2df9226fcc0e52577f30207e0bd900e1d401e0bf2097ba40a92a492e608c"),
-        .binaryTarget(name: "dxaudio", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dxaudio.xcframework.zip", checksum: "a2aecfe485dc9c0a801ec159a9fde41a40a3453ed5c84f58e23eec491f0d759b"),
-        .binaryTarget(name: "dxvideo", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dxvideo.xcframework.zip", checksum: "691c88c821c417dafae2904d15c705097c4800b72a72c5ced1055c70c45b7846"),
+        .binaryTarget(name: "dimx-core", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-core.xcframework.zip", checksum: "9149b8d130f6e3e59fddbf9244f5687ed54e679051abe3341982fd636a7e6f56"),
+        .binaryTarget(name: "dimx-net", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-net.xcframework.zip", checksum: "4abf3657dceeb5c83aabd87713fe88d3325efd15572c4375194590ac57c51b8e"),
+        .binaryTarget(name: "dimx-vision", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-vision.xcframework.zip", checksum: "0c3c45a1797a9ed0d59cb5c0f3aafd22a5c22d41c8e7786f1c1bf2f50c22af0d"),
+        .binaryTarget(name: "dxaudio", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dxaudio.xcframework.zip", checksum: "167277ee2541de5b541067dd528601b71a3bdc734ecda1bc2f4ad59378cfdb05"),
+        .binaryTarget(name: "dxvideo", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dxvideo.xcframework.zip", checksum: "a971899f05739c16733ef044641bcf1bbaa05896851a883269eda267619061b7"),
     ]
 }
 
