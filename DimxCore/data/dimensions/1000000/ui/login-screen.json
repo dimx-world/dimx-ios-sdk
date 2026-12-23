@@ -16,33 +16,16 @@
     },
     "children": [
         {
-            "name": "username-label",
+            "name": "access-key-label",
             "type": "Text",
-            "text": "Username",
+            "text": "Access key",
             "style": {
                 "height": 20,
                 "marginBottom": 5
             }
         },
         {
-            "name": "username-input",
-            "type": "InputText",
-            "style": {
-                "height": 20,
-                "marginBottom": 5
-            }
-        },
-        {
-            "name": "password-label",
-            "type": "Text",
-            "text": "Password",
-            "style": {
-                "height": 20,
-                "marginBottom": 5
-            }
-        },
-        {
-            "name": "password-input",
+            "name": "access-key-input",
             "type": "InputText",
             "password": true,
             "style": {
