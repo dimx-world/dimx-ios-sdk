@@ -121,6 +121,9 @@ void refreshNearbyBeacons();
 // (BeaconManager::watchDimension).
 void watchDimensionBeacons(const char* dimension);
 void updateAccount(const char* accountData);
+// The key the page got for the engine to sign its socket in with, and whose account it is
+// (core's AccountManager::setDeviceKey). A key is a sign-in: logged nowhere.
+void setDeviceKey(const char* account, const char* key);
 void requestBeaconStatuses(const char* uuid);
 void processBeaconObservation(const char* uuid, int major, int minor, int rssi, int measuredPower);
 void cppConvertAppUrlToWebUrl(const char* webAppHost, const char* appUrl, void* outStringObj);

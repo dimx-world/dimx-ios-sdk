@@ -283,6 +283,15 @@ void updateAccount(const char* accountData)
     }, ExecOpts::AfterInit);
 }
 
+void setDeviceKey(const char* account, const char* key)
+{
+    if (!g_engine_instance || !account || !key) { return; }
+
+    g_engine_instance->pushEvent([account = std::string(account), key = std::string(key)] {
+        AppUtils::setDeviceKey(account, key);
+    }, ExecOpts::AfterInit);
+}
+
 void requestBeaconStatuses(const char* uuid)
 {
     if (!g_engine_instance || !uuid) { return; }

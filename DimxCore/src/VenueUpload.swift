@@ -25,12 +25,20 @@ import UIKit
 /// with the last piece saying so (`run`), which is when the service makes the visit of it. Both
 /// run on VenueUploader's queue, one at a time.
 ///
-/// Who the session is of is the account in its own header, named in the request and taken at its
-/// word for now: the tracker holds nothing to sign in with (the sign-in is the page's).
+/// Whose a session is, is the word of the key it is sent with - the request's bearer, the one this
+/// phone's engine holds for the account in the session's own header (DeviceKeyFile). The request
+/// names no account. A visit the phone holds no key for waits, counted toward nothing.
 protocol VenueUploadTransport {
     /// The body of a 200; anything else throws, naming the status and what the service said.
     func get(_ url: String) throws -> String
-    func post(_ url: String, json: String) throws -> String
+    /// As `get`, for a request sent as its account: `key` is its bearer. A 401 throws VenueUploadUnsigned.
+    func post(_ url: String, json: String, key: String) throws -> String
+}
+
+/// The service did not take the key a request was sent with (HTTP 401): no failure of the network's, and none of the visit's.
+struct VenueUploadUnsigned: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
 }
 
 struct VenueUploadError: Error, CustomStringConvertible {
@@ -65,12 +73,26 @@ enum VenueUpload {
     static let maxTries = 40
     private static let maxRounds = 4096
 
+    /// The key a visit is sent with: the one this phone holds for the account the visit was recorded
+    /// under, on the install that recorded it; "" when it holds none. Until December 2026 a visit
+    /// was sent with its account's id written into the request, and taken as that account's.
+    typealias Keys = (_ account: String, _ install: String) -> String
+
+    /// The keys of a phone: what the engine's own file holds, read at every asking.
+    static let phoneKeys: Keys = { account, install in DeviceKeyFile.ofThisPhone(install: install, account: account) }
+
+    /// Why a visit waits when the phone holds no key for its account.
+    static let noKey = "this phone holds no key for the account the visit was recorded under - it goes once the app is opened signed in as that account"
+
     struct Outcome: CustomStringConvertible {
         /// Sessions the service holds all there is of after this run, of those it had to send.
         var sent = 0
         var refused = 0
+        /// Sessions still to send: the network or the service failed, or the service did not take the phone's key.
         var waiting = 0
-        var description: String { "\(sent) sent, \(waiting) waiting, \(refused) refused" }
+        /// Sessions the phone holds no key to send with (`noKey`): none goes until the page hands the engine one.
+        var unsigned = 0
+        var description: String { "\(sent) sent, \(waiting) waiting, \(refused) refused" + (unsigned > 0 ? ", \(unsigned) with no key" : "") }
     }
 
     /// What one live sending did.
@@ -132,7 +154,7 @@ enum VenueUpload {
     /// each is sent as far as it went when that was taken, and the service is told when it is over if
     /// the phone gives no further sign.
     static func run(_ dir: URL, uploads: inout [String: Any], activeId: String?, open: [String: VenueStays.Open], transport: VenueUploadTransport,
-                    generics: VenueGenerics, now: Int64, log: (String) -> Void) -> Outcome {
+                    keys: Keys, generics: VenueGenerics, now: Int64, log: (String) -> Void) -> Outcome {
         var outcome = Outcome()
         for id in uploads.keys where !FileManager.default.fileExists(atPath: VenueSessionFile.file(dir, id).path) {
             uploads.removeValue(forKey: id)
@@ -152,6 +174,14 @@ enum VenueUpload {
                 log("upload: session \(id) is not sent: \(reason)")
                 outcome.refused += 1
             }
+            /// Waits for a key: noted, said once while it stays so, and counted toward no limit.
+            func waits(_ why: String) {
+                if why != VenueVisit.string(entry, "error") {
+                    log("upload: session \(id) waits: \(why)")
+                }
+                entry["error"] = why
+                entry["tried_at"] = now
+            }
             guard let header = VenueSessionFile.header(file), VenueVisit.string(header, "id") == id else {
                 refuse("the file has no header of its own")
                 continue
@@ -169,9 +199,16 @@ enum VenueUpload {
             let device = VenueVisit.string(header, "app_instance")
             let going = open[id]
             let doneInMs = going.map { max(0, $0.overAt - now) }
+            let key = keys(account, device)
+            if key.isEmpty {
+                // No try: nothing is wrong with the network or the visit, and the next page signed in hands the engine a key.
+                waits(noKey)
+                outcome.unsigned += 1
+                continue
+            }
             do {
                 let generic = try generics.of(transport, gateway, device)
-                let sent = try send(file, id: id, dimension: VenueVisit.string(header, "venue"), account: account, device: device, generic: generic,
+                let sent = try send(file, id: id, dimension: VenueVisit.string(header, "venue"), key: key, device: device, generic: generic,
                                     entry: &entry, transport: transport, end: going?.bytes ?? VenueSessionFile.length(file),
                                     finishing: going == nil, doneInMs: doneInMs)
                 if let refused = sent.refused {
@@ -190,6 +227,11 @@ enum VenueUpload {
                     log("upload: session \(id) so far is at the service - \(held) bytes through \(generic), "
                         + "over in \((doneInMs ?? 0) / 60_000) min if nothing more comes")
                 }
+            } catch let error as VenueUploadUnsigned {
+                // The key was replaced or has ended since the engine got it. Tried again by the next
+                // run, which reads the engine's file anew; the rest of this run goes on.
+                waits("the service did not take this phone's key (\(error)) - tried again with the one the engine holds then")
+                outcome.waiting += 1
             } catch {
                 generics.forget(gateway)
                 entry["error"] = "\(error)"
@@ -214,7 +256,7 @@ enum VenueUpload {
     /// failure is noted in the session's entry and tried again at the next interval, counted
     /// toward no limit; a refusal for good is kept as `run` keeps it, which ends the trying both ways.
     static func live(_ dir: URL, uploads: inout [String: Any], id: String, transport: VenueUploadTransport,
-                     generics: VenueGenerics, now: Int64, log: (String) -> Void) -> Live {
+                     keys: Keys, generics: VenueGenerics, now: Int64, log: (String) -> Void) -> Live {
         var live = Live()
         let file = VenueSessionFile.file(dir, id)
         guard FileManager.default.fileExists(atPath: file.path), !settled(uploads, id) else { return live }
@@ -242,8 +284,13 @@ enum VenueUpload {
             if before >= written {
                 return live
             }
+            let key = keys(account, device)
+            if key.isEmpty {
+                // As any failure here: said once, and tried again at the next interval.
+                throw VenueUploadError(noKey)
+            }
             let generic = try generics.of(transport, gateway, device)
-            if let refused = try send(file, id: id, dimension: VenueVisit.string(header ?? [:], "venue"), account: account, device: device,
+            if let refused = try send(file, id: id, dimension: VenueVisit.string(header ?? [:], "venue"), key: key, device: device,
                                       generic: generic, entry: &entry, transport: transport, end: written, finishing: false, doneInMs: nil).refused {
                 live.refused = refused
                 entry["refused"] = refused
@@ -291,14 +338,15 @@ enum VenueUpload {
     /// Sends what the service lacks of one file, up to `end`. Finishing - the visit over, `end` the
     /// file's length - the last piece says so (`done`) and the answer has to call the session
     /// whole; otherwise reaching `end` is all, and the last piece says in how long the visit is over
-    /// where that is known (`doneInMs`).
-    private static func send(_ file: URL, id: String, dimension: String, account: String, device: String, generic: String,
+    /// where that is known (`doneInMs`). Whose visit it is, is the key's word (`key`, the request's
+    /// bearer): the request itself names no account.
+    private static func send(_ file: URL, id: String, dimension: String, key: String, device: String, generic: String,
                              entry: inout [String: Any], transport: VenueUploadTransport, end: Int64, finishing: Bool, doneInMs: Int64?) throws -> Sent {
         var offset = max(0, min(end, VenueVisit.int64(entry, "sent")))
         for _ in 0..<maxRounds {
             let piece = try self.piece(file, offset: offset, max: pieceBytes, end: end)
             let last = offset + Int64(piece.count) >= end
-            var head: [String: Any] = ["type": request, "account": account]
+            var head: [String: Any] = ["type": request]
             if !device.isEmpty {
                 head["app_instance"] = device
             }
@@ -309,7 +357,7 @@ enum VenueUpload {
                 body["done_in_ms"] = doneInMs
             }
             let json = try JSONSerialization.data(withJSONObject: ["header": head, "body": body])
-            let answer = try object(transport.post(generic, json: String(decoding: json, as: UTF8.self)))
+            let answer = try object(transport.post(generic, json: String(decoding: json, as: UTF8.self), key: key))
             let refused = VenueVisit.string(answer, "refused")
             if !refused.isEmpty {
                 return Sent(refused: refused, complete: false)
@@ -403,14 +451,14 @@ final class VenueUploadHttp: VenueUploadTransport {
     }()
 
     func get(_ url: String) throws -> String {
-        try exchange(url, body: nil)
+        try exchange(url, body: nil, key: "")
     }
 
-    func post(_ url: String, json: String) throws -> String {
-        try exchange(url, body: Data(json.utf8))
+    func post(_ url: String, json: String, key: String) throws -> String {
+        try exchange(url, body: Data(json.utf8), key: key)
     }
 
-    private func exchange(_ address: String, body: Data?) throws -> String {
+    private func exchange(_ address: String, body: Data?, key: String) throws -> String {
         guard let url = URL(string: address) else { throw VenueUploadError("not a url: \(address)") }
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -418,16 +466,24 @@ final class VenueUploadHttp: VenueUploadTransport {
             request.httpMethod = "POST"
             // The service reads the content type as a whole: no charset beside it.
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if !key.isEmpty {
+                request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+            }
             request.httpBody = body
         }
-        var result: Result<String, VenueUploadError> = .failure(VenueUploadError("no answer"))
+        var result: Result<String, Error> = .failure(VenueUploadError("no answer"))
         let done = DispatchSemaphore(value: 0)
         session.dataTask(with: request) { data, response, error in
             if let error = error {
                 result = .failure(VenueUploadError(error.localizedDescription))
             } else if let http = response as? HTTPURLResponse {
                 let text = String(decoding: data ?? Data(), as: UTF8.self)
-                result = http.statusCode == 200 ? .success(text) : .failure(VenueUploadError("HTTP \(http.statusCode): \(VenueUploadHttp.firstLine(text))"))
+                let said = "HTTP \(http.statusCode): \(VenueUploadHttp.firstLine(text))"
+                switch http.statusCode {
+                case 200: result = .success(text)
+                case 401: result = .failure(VenueUploadUnsigned(said))
+                default: result = .failure(VenueUploadError(said))
+                }
             }
             done.signal()
         }.resume()
@@ -480,7 +536,7 @@ final class VenueUploader {
             guard !VenueUpload.pending(store.sessionsDirectory, uploads, activeId: activeId, open: open).isEmpty else { return }
             let task = BackgroundTask()
             let outcome = VenueUpload.run(store.sessionsDirectory, uploads: &uploads, activeId: activeId, open: open,
-                                          transport: transport ?? VenueUploadHttp(), generics: generics,
+                                          transport: transport ?? VenueUploadHttp(), keys: VenueUpload.phoneKeys, generics: generics,
                                           now: Int64(Date().timeIntervalSince1970 * 1000), log: { [store] line in store.log(line) })
             store.writeUploads(uploads)
             store.log("upload (\(why)): \(outcome)")
@@ -488,7 +544,9 @@ final class VenueUploader {
             if outcome.sent + outcome.refused > 0 {
                 DispatchQueue.main.async { VenueTracker.shared.uploadsChanged() }
             }
-            if outcome.waiting > 0 {
+            // One with no key too: this try costs a file's reading, lives only as long as the
+            // process, and is what sends a visit that waited once the page has handed the engine a key.
+            if outcome.waiting + outcome.unsigned > 0 {
                 let wait = retryAfter
                 retryAfter = min(retryAfter * 2, 15 * 60)
                 let next = DispatchWorkItem { [self] in rekick("after \(Int(wait)) s") }
@@ -507,7 +565,7 @@ final class VenueUploader {
             var uploads = store.uploads()
             let task = BackgroundTask()
             let live = VenueUpload.live(store.sessionsDirectory, uploads: &uploads, id: id, transport: transport ?? VenueUploadHttp(),
-                                        generics: generics, now: Int64(Date().timeIntervalSince1970 * 1000),
+                                        keys: VenueUpload.phoneKeys, generics: generics, now: Int64(Date().timeIntervalSince1970 * 1000),
                                         log: { [store] line in store.log(line) })
             store.writeUploads(uploads)
             task.end()

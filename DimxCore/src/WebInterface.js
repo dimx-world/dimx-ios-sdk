@@ -128,6 +128,14 @@ class IOSNativeInterface
         window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "UPDATE_ACCOUNT", accountData: accountData});
     }
 
+    // The key the page signed in got for this install's engine (the backend's CREATE_DEVICE_KEY):
+    // the engine signs its own socket in with it, and the tracker sends a visit with it. The same
+    // call as Android's. A page that finds this method hands a key over; one that does not - an
+    // app from before December 2026 - has an engine that names its account and is believed.
+    setDeviceKey(account, key) {
+        window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "SET_DEVICE_KEY", account: String(account), key: String(key)});
+    }
+
     requestBeaconStatuses(uuid) {
         window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "REQUEST_BEACON_STATUSES", uuid: uuid});
     }

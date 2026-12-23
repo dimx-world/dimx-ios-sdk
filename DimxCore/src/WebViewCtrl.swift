@@ -141,8 +141,14 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
 
         if firstTimeUrlLoad {
             firstTimeUrlLoad = false
+            // The app's own address alone (the engine's convertAppUrlToWebUrl): this screen is the
+            // app's page with its bridge, and the address comes from outside - a link another app
+            // opened, a QR code, a dimension's script. Anything else is not loaded; the app's front is.
             var webUrl = Context.inst().convertAppUrlToWebUrl(url)
             if webUrl.isEmpty {
+                if !url.isEmpty {
+                    Logger.warn("loadWebUrl: [\(url)] is not this app's address - not loaded")
+                }
                 webUrl = Context.inst().settings().webAppHost()
             }
             Logger.info("loadWebUrl: first load [\(webUrl)]")
@@ -176,10 +182,12 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
                 return
             }
             let webUrl = Context.inst().convertAppUrlToWebUrl(url)
-            Logger.info("loadWebUrl: the page could not take [\(url)] - loading [\(webUrl)]")
-            if let target = URL(string: webUrl) {
-                self.loadPage(target, fromHost: false)
+            guard !webUrl.isEmpty, let target = URL(string: webUrl) else {
+                Logger.warn("loadWebUrl: [\(url)] is not this app's address - not loaded")
+                return
             }
+            Logger.info("loadWebUrl: the page could not take [\(url)] - loading [\(webUrl)]")
+            self.loadPage(target, fromHost: false)
         }
     }
     
@@ -366,6 +374,11 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
         } else if (cmd == "UPDATE_ACCOUNT") {
             guard let accountData = params["accountData"] as? String else { return }
             updateAccount(accountData)
+            return
+        } else if (cmd == "SET_DEVICE_KEY") {
+            // The engine's sign-in, from the page's main frame alone (the guard above). Never logged.
+            guard let account = params["account"] as? String, let key = params["key"] as? String else { return }
+            setDeviceKey(account, key)
             return
         } else if (cmd == "REQUEST_BEACON_STATUSES") {
             guard let uuid = params["uuid"] as? String else { return }
@@ -636,7 +649,7 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
             """
             if (window.DimxInterface) {
                 if (window.DimxInterface.updateGeolocation) {
-                    window.DimxInterface.updateGeolocation('\(value)')
+                    window.DimxInterface.updateGeolocation(\(WebViewCtrl.jsStringLiteral(value)))
                 } else {
                     console.error('FROM SWIFT: window.DimxInterface.updateGeolocation not defined')
                 }

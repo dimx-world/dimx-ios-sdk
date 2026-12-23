@@ -159,7 +159,7 @@ public class Context: NSObject
         Logger.info("SWIFT: initializing engine, screen \(screenSize)")
         initEngine(mSettings.appInstanceId(),
                    Bundle.module.bundlePath.appending("/data"),
-                   libPath + "/LocalStorage",
+                   DeviceKeyFile.engineStorage(libPath),
                    Context.engineCachePath(libPath),
                    "ExtMedia",
                    mAppConfig.toJsonString(),
@@ -379,6 +379,13 @@ public class Context: NSObject
     func openUrlExternal(_ urlString: String) {
         guard let url = URL(string: urlString) else {
             Logger.error("Invalid external URL: \(urlString)")
+            return
+        }
+        // A web address alone, for the browser: the string is a dimension's script's
+        // (dimx.host.openUrl). The engine refuses the rest already (AppUtils::scriptOpenUrl).
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https", !(url.host ?? "").isEmpty else {
+            Logger.error("Not a web address, not opened: \(urlString)")
             return
         }
         guard UIApplication.shared.canOpenURL(url) else {
