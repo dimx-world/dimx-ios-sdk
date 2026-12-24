@@ -186,10 +186,11 @@ It takes four things more:
    }
    ```
 
-The user is asked nothing at the start. Once they have done something they
-would want to hear about, such as joining a program or scanning a receipt, the
-DimensionX page asks whether to tell them, and the system's own question
-follows a yes. A user who is signed out gets no messages, and nothing is shown
+An app's notifications are off until the user allows them. The DimensionX page
+puts the system's question at the first start, after the one about the
+location. iOS puts it once. A signed-in user who refused is reminded by a small
+card on the page, a week later and then every 30 days, which leads to the app's
+notification settings. A user who is signed out gets no messages, and nothing is shown
 while the app is in front. A tap while the app runs opens the message's page by
 itself.
 
