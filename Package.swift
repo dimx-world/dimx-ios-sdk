@@ -4,7 +4,7 @@
 import Foundation
 import PackageDescription
 
-let coreVersion = "0.1.9"
+let coreVersion = "0.1.10"
 
 // The engine: prebuilt xcframeworks - the ones the dimx-dev workspace builds
 // into Libs/ (`./dev ios`) when that directory exists, the published dxcore
@@ -42,7 +42,7 @@ if useLocalEngine {
 } else {
     print("[DimxWorld] ENGINE: published dxcore \(coreVersion) from dl.dimx.world (no Libs/ directory)")
     engineTargets = [
-        .binaryTarget(name: "dimx-core", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-core.xcframework.zip", checksum: "82e72cb0f4aa00a500e055e773660ed87a47b4b41833fe4df8c6962b6d41bc07"),
+        .binaryTarget(name: "dimx-core", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-core.xcframework.zip", checksum: "ebe4997ccb486f4146d15568f38349ebb6d7bd350b63045e5c99aff9c1ca979d"),
         .binaryTarget(name: "dimx-net", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-net.xcframework.zip", checksum: "cd2f2d9f1760830530442f935dcdbcd2eccf901a75293758db870291d8526cb0"),
         .binaryTarget(name: "dimx-vision", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dimx-vision.xcframework.zip", checksum: "d382d77a6b66ce85bcefb0eee66a02dbfee9842038c2d31c0c43da948894d654"),
         .binaryTarget(name: "dxaudio", url: "https://dl.dimx.world/sdk/ios/dxcore/\(coreVersion)/dxaudio.xcframework.zip", checksum: "5e1a59dcc34255fa7abdf58202dbc8f0cf2800967454b18e8829d141b87b8494"),
