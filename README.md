@@ -194,7 +194,12 @@ notification settings. A user who is signed out gets no messages, and nothing is
 while the app is in front. A tap while the app runs opens the message's page by
 itself.
 
-That last part is the SDK's notification center delegate, which it sets when
+Every message is in the user's wallet too, under Messages, and one they have
+read there, or on another phone, is taken off this one. In an app made for one
+dimension (`appConfig.addDimension`) the number on the app's icon is of those
+they have not read: the SDK sets it, so leave the number alone in such an app.
+
+The tap is opened by the SDK's notification center delegate, which it sets when
 the app has none. An app with a `UNUserNotificationCenterDelegate` of its own
 keeps it, and opens our messages from it: a response that has a
 `NotificationTaps.appUrl(of:)` is one of ours.

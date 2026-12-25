@@ -406,6 +406,9 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
             pushDeviceWatched = true
             tellPushDevice()
             return
+        } else if (cmd == "MESSAGES_READ") {
+            PushNotifications.shared.messagesRead(params["json"] as? String ?? "")
+            return
         } else if (cmd == "OPEN_SETTINGS") {
             PermissionsManager.openSettings(params["target"] as? String ?? "")
             return

@@ -11,6 +11,8 @@ import UserNotifications
 /// services/PushNotifications): it asks over the bridge and is handed `deviceJson`, again once Apple
 /// has answered. A message (account-svc's ApnsProvider) is an alert iOS shows by itself, except while
 /// the app is in front, where the page shows it; its tap opens the url it carries (`NotificationTaps`).
+/// One the user has read, in the app or on another phone, is taken off this one, and the number on the
+/// app's icon follows (`messagesRead`).
 public final class PushNotifications {
     static let shared = PushNotifications()
 
@@ -54,6 +56,35 @@ public final class PushNotifications {
                 tell(Self.deviceJson(enabled: config.pushNotificationsEnabled(), allowed: allowed,
                                      canAsk: status == .notDetermined, app: Bundle.main.bundleIdentifier ?? "",
                                      token: self.token, environment: Self.environment, dimensions: config.dimensions()))
+            }
+        }
+    }
+
+    /// Messages were read, here or on another phone of the user's, or nobody is signed in any more: those
+    /// of them this phone still shows go. The page hears of it, and says it in `MessagesRead`'s words.
+    /// And the icon has the number of those left: a message coming to an app that is closed brings the
+    /// number with it (account-svc's ApnsProvider), and nothing but the app takes it down.
+    func messagesRead(_ json: String) {
+        guard let read = MessagesRead(json: json) else {
+            Logger.warn("Push notifications: the page does not say what was read: [\(json)]")
+            return
+        }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { shown in
+            // The platform's messages alone: what the app put there itself - the venue tracking's notice - is not one.
+            let gone = shown.map { $0.request }.filter {
+                $0.trigger is UNPushNotificationTrigger && $0.content.userInfo[NotificationTaps.appUrlKey] != nil
+                    && read.has($0.identifier, of: $0.content.threadIdentifier)
+            }
+            if !gone.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: gone.map { $0.identifier })
+            }
+        }
+        if let badge = read.badge(ofAppFor: Context.inst().appConfig().dimensions()) {
+            center.setBadgeCount(badge) { error in
+                if let error = error {
+                    Logger.warn("Push notifications: the number on the icon is not set: \(error)")
+                }
             }
         }
     }

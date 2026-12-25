@@ -168,6 +168,13 @@ class IOSNativeInterface
         window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "REQUEST_PUSH_DEVICE"});
     }
 
+    // What the user has read of their messages, here or on another phone ({dimension, refs, unread}):
+    // this phone shows it no more, and the number on the icon of an app made for one dimension is of
+    // those left (PushNotifications.swift). The same call as Android's.
+    messagesRead(json) {
+        window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "MESSAGES_READ", json: String(json)});
+    }
+
     // The app's page in the Settings app - its notification settings for "notifications" - where a
     // permission iOS no longer asks for is turned on.
     openSettings(target) {
