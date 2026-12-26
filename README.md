@@ -210,3 +210,103 @@ package's `PrivacyInfo.xcprivacy` declares it; declare it in the app's privacy
 details in App Store Connect too, as a *Device ID* linked to the user, for *App
 Functionality* and for *Developer's Advertising or Marketing*: a venue's news is
 sent to it as well as a user's own receipts and prizes.
+
+## Routes on the Lock Screen
+
+On a venue's map a visitor can ask for the way to a shop, and the route follows
+them as they walk. With this on, it goes on while the iPhone is locked or
+another app is in front: the app keeps receiving the location and ranging the
+venue's beacons, and the route shows as a Live Activity on the Lock Screen and
+in the Dynamic Island - where to, the distance left, the next step, and on iOS
+17 and later a button that ends it - with a sound at a new floor and on arrival.
+It is off unless the app turns it on:
+
+```swift
+let appConfig = AppConfig()
+appConfig.setRouteGuidanceEnabled(true)
+Context.initialize(window, appConfig)
+```
+
+It takes four things more, and does nothing without the first:
+
+1. **The `location` background mode and Live Activities** in the app's
+   `Info.plist`:
+
+   ```xml
+   <key>UIBackgroundModes</key>
+   <array>
+       <string>location</string>
+   </array>
+   <key>NSSupportsLiveActivities</key>
+   <true/>
+   ```
+
+2. **A widget extension that draws the activity.** Add a Widget Extension
+   target to the app, link it with this package's `DimxRouteActivity` product -
+   the part of the SDK that has no engine in it - and put this in place of what
+   Xcode's template wrote:
+
+   ```swift
+   import AppIntents
+   import DimxRouteActivity
+   import SwiftUI
+   import WidgetKit
+
+   @main
+   struct RouteActivityBundle: WidgetBundle {
+       var body: some Widget {
+           RouteGuidanceWidget()
+       }
+   }
+
+   @available(iOS 17.0, *)
+   struct RouteActivityIntents: AppIntentsPackage {
+       static var includedPackages: [any AppIntentsPackage.Type] {
+           [RouteGuidancePackage.self]
+       }
+   }
+   ```
+
+3. **The button's intent listed in the app too**, where it runs. Link the app
+   with `DimxRouteActivity` beside `DimxCore`, and anywhere in it:
+
+   ```swift
+   import AppIntents
+   import DimxRouteActivity
+
+   @available(iOS 17.0, *)
+   struct RouteIntents: AppIntentsPackage {
+       static var includedPackages: [any AppIntentsPackage.Type] {
+           [RouteGuidancePackage.self]
+       }
+   }
+   ```
+
+4. **The tap on the activity handed over by the scene**, which is the only
+   place iOS gives it:
+
+   ```swift
+   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+       if RouteGuidance.opened(by: userActivity) { return }
+       // links of your own
+   }
+   ```
+
+The updates behind the Lock Screen begin only when the visitor starts a route
+that follows them, while the app is on screen, and under the permission for
+while the app is in use: the location all the time is never asked for a route.
+They end with the route - at the shop, when the visitor ends it on the map or
+with the activity's button, takes the activity off the Lock Screen or closes
+the app - and by themselves when, with the page off screen, it has had no
+position for a minute. Where the user has turned Live Activities off for the
+app, nothing runs off screen and a route is what the map shows; turned off
+while a route is up, they end it there. A route whose activity the visitor took
+off the Lock Screen stays on the map and is not put back there; the next route
+they start is. The sound is made only while the app is behind the Lock Screen
+or another app.
+
+App Review asks every app with the `location` background mode what it is for.
+The answer is this feature: say so in the review notes, with a video of a route
+followed with the phone locked where the reviewer cannot be at the venue, and
+have the app's `NSLocationWhenInUseUsageDescription` say that the location is
+used with the phone locked while a route is followed.

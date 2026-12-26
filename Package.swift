@@ -60,12 +60,20 @@ let package = Package(
             name: "DimxCore",
             targets: ["DimxCore"]
         ),
+        // What an app and its widget extension share of a route followed from the Lock Screen -
+        // the Live Activity's data, its look and the button that ends the route - without the
+        // engine: the extension links this alone (README, "Routes on the Lock Screen").
+        .library(
+            name: "DimxRouteActivity",
+            targets: ["DimxRouteActivity"]
+        ),
     ],
     targets: [
         .target(
             name: "DimxCore",
             dependencies: [
                 "DimxNative",
+                "DimxRouteActivity",
             ],
             path: "DimxCore",
             resources: [
@@ -74,6 +82,11 @@ let package = Package(
                 .copy("data"),
                 .process("res")
             ]
+        ),
+
+        .target(
+            name: "DimxRouteActivity",
+            path: "DimxRouteActivity"
         ),
 
         .target(

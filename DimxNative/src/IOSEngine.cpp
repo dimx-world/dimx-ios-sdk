@@ -200,6 +200,12 @@ void engineNetworkChanged()
     g_engine_instance->resourceInterface().checkLink(LinkCheckReason::NetworkChanged);
 }
 
+void engineSetBackgroundWork(bool wanted)
+{
+    if (!g_engine_instance) { return; }
+    g_engine_instance->setBackgroundWork(wanted);
+}
+
 void setKeyboardTop(float top)
 {
     if (!g_engine_instance) { return; }
@@ -517,29 +523,52 @@ void IOSEngine::parkUntilForeground(TimePoint frameStart)
     // Everything is re-checked under the lock: a foregrounding that landed
     // between the check above and here would otherwise be slept through.
     if (mRunning && !mAppInForeground) {
-        LOGI("IOSEngine: app is in the background, parking the update loop");
+        if (!mParked) {
+            LOGI("IOSEngine: app is in the background, parking the update loop");
 
-        mParked = true;
-        mParkedCv.notify_all();
+            mParked = true;
+            mParkedCv.notify_all();
+        }
 
-        // The engine clock stops with the loop, so the frame that follows the
-        // park sees an ordinary delta instead of the whole time spent asleep.
-        StopClockGuard clockGuard(&clock());
+        if (mBackgroundWork && hasPendingWork()) {
+            // A route is followed off screen and something waits to be taken:
+            // an event queued since the loop last looked - whoever queued it saw
+            // mSleeping still false and woke nobody - or work that events do not
+            // move, a dimension on the loader thread. Taken at the idle rate,
+            // as AndEngine ticks while it has work in the background.
+            mLoopCv.wait_for(lock, std::chrono::duration<double>(mIdleFrameSec), [this] {
+                return mWakeRequested || !mRunning || mAppInForeground;
+            });
+        } else {
+            // The engine clock stops with the loop, so the frame that follows the
+            // park sees an ordinary delta instead of the whole time spent asleep.
+            StopClockGuard clockGuard(&clock());
 
-        // Deliberately not woken by events, unlike AndEngine: an event that
-        // arrives while the app is backgrounded is picked up on the next
-        // foreground. iOS suspends most processes a moment after this, and
-        // waking to run engine code in that window buys nothing. A process a
-        // visit is tracked in is not suspended - it runs on for hours - so a
-        // source that would keep handing the engine readings there stops
-        // itself (BeaconScanner): held in the queue, they would all be taken at
-        // the return as that moment's.
-        mLoopCv.wait(lock, [this] {
-            return !mRunning || mAppInForeground;
-        });
+            // Deliberately not woken by events, unlike AndEngine: an event that
+            // arrives while the app is backgrounded is picked up on the next
+            // foreground. iOS suspends most processes a moment after this, and
+            // waking to run engine code in that window buys nothing. A process a
+            // visit is tracked in is not suspended - it runs on for hours - so a
+            // source that would keep handing the engine readings there stops
+            // itself (BeaconScanner): held in the queue, they would all be taken at
+            // the return as that moment's.
+            //
+            // The one exception is a route followed from the lock screen
+            // (setBackgroundWork): there the positions and the beacons go on
+            // being handed over, each wakes the loop, and the turn it then takes
+            // is updateMain() out of live mode - events and the managers'
+            // bookkeeping, no frame, nothing submitted to the GPU - after which
+            // it is back here. mParked stays set through those turns: what
+            // enterBackground() waited for still holds.
+            mLoopCv.wait(lock, [this] {
+                return !mRunning || mAppInForeground || (mBackgroundWork && mWakeRequested);
+            });
+        }
 
-        mParked = false;
-        LOGI("IOSEngine: update loop woken");
+        if (!mRunning || mAppInForeground) {
+            mParked = false;
+            LOGI("IOSEngine: update loop woken");
+        }
     }
 
     mSleeping = false;
@@ -648,7 +677,25 @@ void IOSEngine::enterForeground()
     // the link is probed ahead of the first request made on the way back
     // (ResourceInterface::checkLink).
     resourceInterface().checkLink(LinkCheckReason::AppReturned);
-    mAppInForeground = true;
+    {
+        // The park ends here and not only where the loop wakes from it: a turn
+        // taken in the background (setBackgroundWork) may be running this
+        // moment, would go on as a foreground one without passing the park
+        // again, and the next enterBackground() must not find it acknowledged.
+        std::lock_guard<std::mutex> lock(mLoopLock);
+        mAppInForeground = true;
+        mParked = false;
+        mWakeRequested = true;
+        mLoopCv.notify_all();
+    }
+}
+
+void IOSEngine::setBackgroundWork(bool wanted)
+{
+    LOGI("IOSEngine::setBackgroundWork: " << wanted);
+    mBackgroundWork = wanted;
+    // A parked loop looks again: with work wanted it takes what is queued, and
+    // with none wanted any more it parks until the app returns.
     wakeLoop();
 }
 

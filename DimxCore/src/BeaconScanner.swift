@@ -24,6 +24,12 @@ import UIKit
 /// tracker ranges through a location manager of its own and is not this one's
 /// to stop.
 ///
+/// The exception is a route followed from the lock screen (RouteGuidance,
+/// `setRouteGuided`): there the engine's loop takes each reading as it comes
+/// (IOSEngine's background work), nothing waits in its queue, and the floor the
+/// route goes by lasts a minute without a beacon - so ranging goes on in the
+/// background for as long as the route is told, and stops with it.
+///
 /// Every call, including the delegate callbacks, lands on the main queue;
 /// nothing here is synchronised.
 final class BeaconScanner: NSObject, CLLocationManagerDelegate {
@@ -46,6 +52,13 @@ final class BeaconScanner: NSObject, CLLocationManagerDelegate {
     // Off screen, where nothing is ranged. A process iOS launched in the
     // background for a region starts there.
     private var mInBackground = UIApplication.shared.applicationState == .background
+    // A route is followed off screen: ranging goes on in the background too.
+    private var mRouteGuided = false
+    // Since the app left the screen with a route followed: the answers CoreLocation gave, and
+    // those among them that carried a beacon heard - for the log's line of it, once a minute.
+    private var mBackgroundAnswers = 0
+    private var mBackgroundHeard = 0
+    private var mBackgroundSaid = Date()
     private var mFullAccuracyRequested = false
     private var mRetry: DispatchWorkItem?
     private var mRetryDelay = BeaconScanner.retryMin
@@ -88,6 +101,24 @@ final class BeaconScanner: NSObject, CLLocationManagerDelegate {
         mRegistered.removeAll()
     }
 
+    /// A route is followed off screen from here on, or no more. Its end with the
+    /// app in the background ends the ranging there as the background itself does.
+    func setRouteGuided(_ guided: Bool) {
+        if guided == mRouteGuided {
+            return
+        }
+        mRouteGuided = guided
+        if guided {
+            sync()
+        } else if mInBackground {
+            resetRetry()
+            stopRanging("the route is over and the app is in the background")
+        }
+    }
+
+    /// Whether nothing is to be ranged where the app is now: in the background, unless a route is followed there.
+    private var held: Bool { mInBackground && !mRouteGuided }
+
     /// Ranging ends for every UUID; what is registered stays, for `sync` to
     /// start again.
     private func stopRanging(_ why: String) {
@@ -108,7 +139,7 @@ final class BeaconScanner: NSObject, CLLocationManagerDelegate {
     /// a retry - simply calls it.
     private func sync() {
         cancelRetry()
-        if mRegistered.isEmpty || mInBackground {
+        if mRegistered.isEmpty || held {
             return
         }
 
@@ -189,6 +220,13 @@ final class BeaconScanner: NSObject, CLLocationManagerDelegate {
 
     @objc private func appDidEnterBackground() {
         mInBackground = true
+        if mRouteGuided {
+            mBackgroundAnswers = 0
+            mBackgroundHeard = 0
+            mBackgroundSaid = Date()
+            Logger.info("[Beacon] ranging goes on in the background for a route, UUIDs [\(mRanging.count)]")
+            return
+        }
         resetRetry()
         stopRanging("the app is in the background")
     }
@@ -213,11 +251,25 @@ final class BeaconScanner: NSObject, CLLocationManagerDelegate {
                          satisfying beaconConstraint: CLBeaconIdentityConstraint) {
         // An answer already on its way when ranging stopped for the background
         // is not the engine's to queue.
-        if mInBackground {
+        if held {
             return
         }
         // Delivered once a second per constraint; ranging is working.
         mRetryDelay = Self.retryMin
+        if mInBackground {
+            // What the phone hears behind the lock, in the log: whether iOS goes on answering
+            // there at all, and whether its answers carry beacons, is what a route rests on.
+            mBackgroundAnswers += 1
+            if beacons.contains(where: { $0.proximity != .unknown }) {
+                mBackgroundHeard += 1
+            }
+            if Date().timeIntervalSince(mBackgroundSaid) >= 60 {
+                Logger.info("[Beacon] in the background for a route: \(mBackgroundAnswers) ranging answer(s) in the last minute, \(mBackgroundHeard) with a beacon heard")
+                mBackgroundAnswers = 0
+                mBackgroundHeard = 0
+                mBackgroundSaid = Date()
+            }
+        }
 
         for beacon in beacons {
             // Proximity is unknown exactly when CoreLocation had no fresh RSSI

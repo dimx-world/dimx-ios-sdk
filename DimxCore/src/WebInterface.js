@@ -175,6 +175,16 @@ class IOSNativeInterface
         window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "MESSAGES_READ", json: String(json)});
     }
 
+    // A route that follows the device, as the page tells it ({session, state, title, summary,
+    // distance, step, close, alert} - web-site's lib/map/venue/guide.ts): the shell shows its lines
+    // as a Live Activity on the Lock Screen and keeps the positions coming with the app off screen
+    // (RouteGuidance.swift); its own word comes back through window.DimxInterface.onRouteGuidance.
+    // The page tells a route only where the page config says the app does it (route_guidance). The
+    // same call as Android's.
+    routeGuidance(json) {
+        window.webkit.messageHandlers.WebViewCtrl.postMessage({command: "ROUTE_GUIDANCE", json: String(json)});
+    }
+
     // The app's page in the Settings app - its notification settings for "notifications" - where a
     // permission iOS no longer asks for is turned on.
     openSettings(target) {

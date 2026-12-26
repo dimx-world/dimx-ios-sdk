@@ -135,6 +135,10 @@ public class Context: NSObject
             // A push tapped from here on; the one that started the app is the host's scene's to open.
             NotificationTaps.install()
         }
+
+        if RouteGuidance.available(appConfig) {
+            RouteGuidance.shared.start()
+        }
     }
 
     // The engine belongs to the app, not to a screen: it is created here, runs on
@@ -201,7 +205,12 @@ public class Context: NSObject
         }
         g_swiftEngine().pointee.updateGeolocation = { (rawValue: UnsafePointer<CChar>!) -> Void in
             let value = String(cString: rawValue)
-            DispatchQueue.main.async { Context.inst().webViewCtrl()?.onsGeolocationUpdate(value) }
+            DispatchQueue.main.async {
+                guard let page = Context.inst().webViewCtrl() else { return }
+                page.onsGeolocationUpdate(value)
+                // A route followed off screen goes by these (RouteGuidance's limit on their silence).
+                RouteGuidance.shared.onPosition()
+            }
         }
         g_swiftEngine().pointee.updateBeaconStatuses = { (rawValue: UnsafePointer<CChar>!) -> Void in
             guard let rawValue = rawValue else { return }

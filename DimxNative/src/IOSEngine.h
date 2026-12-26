@@ -108,6 +108,12 @@ void engineEnterForeground();
 // online: the engine asks its socket whether its link still moves (ResourceInterface::checkLink).
 // engineEnterForeground asks the same by itself. Safe from the main thread.
 void engineNetworkChanged();
+// Work for the engine while the app is off screen: a route the visitor follows from the lock
+// screen (DimxCore's RouteGuidance). While it is wanted, the loop the background parks is woken
+// by what is queued for it - the positions and the beacons the shell goes on handing over -
+// takes it and parks again; out of live mode, so no frame is made and the GPU is left alone.
+// Without it the park lasts until the app returns. Safe from the main thread.
+void engineSetBackgroundWork(bool wanted);
 
 void setKeyboardTop(float top);
 void processApplink(const char* rawLink);
@@ -149,7 +155,9 @@ void cppConvertAppUrlToWebUrl(const char* webAppHost, const char* appUrl, void* 
 // its own thread and keeps updating whether or not anything is on screen: with a
 // layer attached and the AR screen up it draws and the presented drawable paces
 // the loop, without one it carries on at a reduced rate out of live mode, and
-// with the app off screen entirely it drains what it has and parks.
+// with the app off screen entirely it drains what it has and parks - for good,
+// or, while a route is followed from the lock screen, until the next position
+// or beacon is queued for it (setBackgroundWork).
 //
 // The parking handshake is where this differs from AndEngine. On Android parking
 // is a battery optimisation and the notification returns immediately. On iOS
@@ -190,6 +198,10 @@ public:
     // the main thread, from didEnterBackground and nowhere else.
     void enterBackground();
     void enterForeground();
+
+    // Whether the parked loop takes what is queued for it while the app is off
+    // screen (engineSetBackgroundWork). Safe from any thread.
+    void setBackgroundWork(bool wanted);
 
 private:
     static void* threadEntry(void* self);
@@ -237,6 +249,9 @@ private:
 
     // The engine is created while the app is on screen.
     std::atomic_bool mAppInForeground{true};
+
+    // Off screen there is work the loop is woken for: a route being followed.
+    std::atomic_bool mBackgroundWork{false};
 
     // The AR screen's layer, and whether that screen is on top.
     std::atomic_bool mSurfaceAttached{false};

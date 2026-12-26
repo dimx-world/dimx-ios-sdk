@@ -409,6 +409,12 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
         } else if (cmd == "MESSAGES_READ") {
             PushNotifications.shared.messagesRead(params["json"] as? String ?? "")
             return
+        } else if (cmd == "ROUTE_GUIDANCE") {
+            // A route the visitor follows, as the page tells it: shown on the Lock Screen and kept
+            // going off screen. From the page's main frame alone (the guard above) - what keeps the
+            // location running behind other apps is not a dimension app's to say.
+            RouteGuidance.shared.said(params["json"] as? String ?? "")
+            return
         } else if (cmd == "OPEN_SETTINGS") {
             PermissionsManager.openSettings(params["target"] as? String ?? "")
             return
@@ -542,6 +548,12 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
     /// A dimension's map visit (the engine's MAP_VISIT): the studio's map draws its tiles.
     func notifyMapVisit(_ json: String) {
         tellPage("onMapVisit", json)
+    }
+
+    /// The shell's word of the route it shows for the page ({session, state, reason} - RouteGuidance):
+    /// its asking after the route, its end, the visitor's tap on it.
+    func notifyRouteGuidance(_ json: String) {
+        tellPage("onRouteGuidance", json)
     }
 
     /// The venue tracking's standing (VenueTracker.statusJson): on the page's request, and at every change while this screen is up.
@@ -1398,6 +1410,8 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         Logger.info("WebView committed loading: \(String(describing: webView.url))")
+        // Another document: the page that told a route, if one did, is gone with the old one.
+        RouteGuidance.shared.pageGone("another document in the page's web view")
         if navigation === currentNavigation {
             loadCommitted = true
             loadStall?.cancel()
@@ -1459,6 +1473,8 @@ class WebViewCtrl: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKNav
                 Logger.error("JS CALL ERROR: \(String(describing: error))")
             }
         }
+        // A route followed off screen: asked after from here, the page having heard it is hidden first.
+        RouteGuidance.shared.pageHidden()
     }
 
     func notifyWebViewShow() {

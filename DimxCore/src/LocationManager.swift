@@ -17,6 +17,10 @@ class LocationManager: NSObject, CLLocationManagerDelegate {
     // Everyone waiting on the one prompt that can be up at a time; a second
     // request while it shows joins the list instead of replacing the first.
     private var mAuthCallbacks: [(Bool) -> Void] = []
+    // A route is followed off screen (RouteGuidance): the fixes and the ranging go on behind
+    // other apps and the lock, with what iOS wants held for it - a CLBackgroundActivitySession.
+    private var mRouteGuided = false
+    private var mBackgroundSession: AnyObject?
     
     override init() {
         super.init()
@@ -132,6 +136,50 @@ class LocationManager: NSObject, CLLocationManagerDelegate {
                                      mLocation!.horizontalAccuracy,
                                      mLocation!.verticalAccuracy)
         }
+    }
+
+    /// Whether the app's Info.plist declares the `location` background mode, without which iOS
+    /// stops the fixes as the app leaves the screen - and raises on being asked to keep them.
+    static func hasBackgroundMode() -> Bool {
+        let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+        return modes.contains("location")
+    }
+
+    /// A route the visitor follows is told off screen from here on, or no more (RouteGuidance).
+    /// While it is, the fixes this manager has been taking since the app started go on with the
+    /// app behind others and the phone locked - iOS keeps to that only for updates that were
+    /// running while the app was in front, which is when a route begins - and the beacons go on
+    /// being ranged (BeaconScanner). The visitor's grant stays the one for while the app is in
+    /// use: iOS counts the app as in use for as long as the session stands, and says so with its
+    /// own mark on the status bar. Nothing changes for an app without the background mode.
+    func setRouteGuided(_ guided: Bool) {
+        if guided == mRouteGuided {
+            return
+        }
+        mRouteGuided = guided
+        let background = LocationManager.hasBackgroundMode()
+        if guided {
+            if !background {
+                Logger.warn("location manager: a route is followed and the app's Info.plist has no location background mode - its positions stop with the screen")
+            } else {
+                if #available(iOS 17.0, *) {
+                    mBackgroundSession = CLBackgroundActivitySession()
+                }
+                mManager.pausesLocationUpdatesAutomatically = false
+                mManager.allowsBackgroundLocationUpdates = true
+                mManager.showsBackgroundLocationIndicator = true
+            }
+        } else if background {
+            mManager.allowsBackgroundLocationUpdates = false
+            mManager.showsBackgroundLocationIndicator = false
+            mManager.pausesLocationUpdatesAutomatically = true
+            if #available(iOS 17.0, *), let held = mBackgroundSession as? CLBackgroundActivitySession {
+                held.invalidate()
+            }
+            mBackgroundSession = nil
+        }
+        Logger.info("location manager: fixes \(guided ? (background ? "go on off screen for a route" : "wanted off screen for a route, without the background mode") : "stop with the screen again")")
+        mBeaconScanner.setRouteGuided(guided && background)
     }
 
     /// The engine names a beacon UUID it wants observations for. Ranging is not

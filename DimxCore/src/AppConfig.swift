@@ -31,6 +31,9 @@ public class AppConfig
     // Back from a dimension's front to the app's home, the list of all dimensions: there
     // unless the host app is one dimension alone and turns it off.
     private var mBackToDimensionListEnabled: Bool = true
+    // A route followed with the app off screen (RouteGuidance): off unless the host app turns it
+    // on - it takes the location background mode and a widget extension of the host's.
+    private var mRouteGuidanceEnabled: Bool = false
 
     public init() {}
 
@@ -170,6 +173,26 @@ public class AppConfig
         return mPushNotificationsEnabled
     }
 
+    /// Keeps a route going while the app is off screen: a visitor who starts a route on a venue's
+    /// map and locks the phone, or opens another app, is still guided - the route is a Live
+    /// Activity on the Lock Screen with where to, how far and the next step, and the positions it
+    /// goes by keep coming until they arrive, end it or stop moving (RouteGuidance). It begins
+    /// only while the app is on screen, under the grant for while the app is in use, and where the
+    /// phone does not allow Live Activities nothing runs off screen.
+    ///
+    /// The host declares the `location` background mode (UIBackgroundModes) and
+    /// NSSupportsLiveActivities in its Info.plist, adds a widget extension that lists
+    /// `RouteGuidanceWidget` of the DimxRouteActivity product, and hands the tap on the activity
+    /// to `RouteGuidance.opened(by:)` from its scene's `scene(_:continue:)`. Without the two
+    /// Info.plist entries this does nothing, and says so in the log.
+    public func setRouteGuidanceEnabled(_ value: Bool) {
+        mRouteGuidanceEnabled = value
+    }
+
+    func routeGuidanceEnabled() -> Bool {
+        return mRouteGuidanceEnabled
+    }
+
     /// Whether the dimension page's back arrow, at the dimension's front, leaves for the app's
     /// home - the list of all dimensions. An app that is one dimension alone, opening on its
     /// page, turns it off: there the front has no arrow, and the app's own back does nothing.
@@ -186,7 +209,9 @@ public class AppConfig
     /// What the page acts on of this config, as JSON text: put on the window at document start
     /// (WebViewCtrl), where WebInterface.js's getAppConfig hands it to the page.
     func pageConfigJson() -> String {
-        let page: [String: Any] = ["back_to_dimension_list": mBackToDimensionListEnabled]
+        let page: [String: Any] = ["back_to_dimension_list": mBackToDimensionListEnabled,
+                                   // Whether the page tells its routes to the shell (Native.routeGuidance).
+                                   "route_guidance": RouteGuidance.available(self)]
         guard let data = try? JSONSerialization.data(withJSONObject: page),
               let text = String(data: data, encoding: .utf8) else {
             return "{}"
